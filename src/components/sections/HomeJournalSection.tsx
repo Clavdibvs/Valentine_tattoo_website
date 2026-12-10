@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { EditorialButton } from "@/components/editorial/EditorialButton";
-import { EditorialImage } from "@/components/editorial/EditorialImage";
+import { coverTransitionName, EditorialImage } from "@/components/editorial/EditorialImage";
 import { ArrowRightIcon } from "@/components/ui/Icons";
 import { editorialArticles } from "@/content/editorial/articles";
 import { articlePath } from "@/lib/editorial";
@@ -22,9 +22,9 @@ export function HomeJournalSection() {
         </header>
         <article className={styles.feature} aria-labelledby="journal-feature-title">
           <Link prefetch={false} href={articlePath(article)} className={styles.imageLink} aria-label={`Leggi la guida ${article.title}`}>
-            <EditorialImage image={article.cover} sizes="(max-width: 699px) 88vw, (max-width: 1023px) 34vw, 23vw" />
+            <EditorialImage image={article.cover} sizes="(max-width: 699px) 88vw, (max-width: 1023px) 34vw, 23vw" transitionName={coverTransitionName(article.slug)} />
           </Link>
-          <div className={`text-pool ${styles.featureCopy}`}>
+          <div className={`text-pool ${styles.featureCopy}`} data-quiet="">
             <p className={styles.eyebrow}>Guida / {article.issue}</p>
             <h3 id="journal-feature-title"><Link prefetch={false} href={articlePath(article)}>{article.title}</Link></h3>
             <p className={styles.subtitle}>{article.subtitle}</p>

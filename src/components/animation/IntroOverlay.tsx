@@ -1,8 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { INTRO_TIMING, markIntroCued, markIntroDone, type IntroConfig } from "@/lib/intro-timing";
+import {
+  INTRO_SEEN_STYLE_ID,
+  INTRO_TIMING,
+  introSeen,
+  markIntroCued,
+  markIntroDone,
+  rememberIntro,
+  type IntroConfig,
+} from "@/lib/intro-timing";
 import { lockScroll } from "@/lib/scroll-lock";
 
 import styles from "./IntroOverlay.module.css";
@@ -24,6 +32,7 @@ import styles from "./IntroOverlay.module.css";
  * visitor the site:
  *
  * - reduced motion — never mounts at all
+ * - already seen in this browsing session — stands down at once (see below)
  * - autoplay refused by the browser — cue fires immediately, overlay goes
  * - file missing or decode error — same
  * - a watchdog fires the cue anyway if playback stalls past its deadline
@@ -43,7 +52,30 @@ import styles from "./IntroOverlay.module.css";
  * released when the crossfade completes, released immediately if the visitor
  * skips, and released again by the effect's cleanup. Nothing that ends the
  * intro leaves the page stuck.
+ *
+ * ## Once per session
+ *
+ * It is an opening, so a visitor who comes back to the home page — from the
+ * Journal, say — is not made to sit through it again. `intro-timing.ts` keeps
+ * the record. There are two ways of arriving, and each needs its own care:
+ *
+ * - A full page load. The server cannot know, so the overlay is in the markup;
+ *   an inline script in `page.tsx` hides it before the first paint, and the
+ *   effect below then announces both milestones and unmounts it.
+ * - A client-side navigation. No server markup to agree with, so the overlay
+ *   is simply never rendered: its first state is already "done".
  */
+const subscribeToNothing = () => () => {};
+
+/** False while hydrating the server's markup, true on a client-side mount. */
+function useClientMount(): boolean {
+  return useSyncExternalStore(
+    subscribeToNothing,
+    () => true,
+    () => false,
+  );
+}
+
 function cue() {
   document.documentElement.removeAttribute("data-intro");
   markIntroCued();
@@ -53,7 +85,13 @@ export function IntroOverlay({ intro }: { intro: IntroConfig }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const cued = useRef(false);
   const releaseScroll = useRef<(() => void) | null>(null);
-  const [phase, setPhase] = useState<"playing" | "fading" | "done">("playing");
+  // On a client-side mount the session's record can be read straight away, so
+  // a return visit never renders the overlay at all. While hydrating it cannot:
+  // the first render has to match the server's, and the effect takes over.
+  const clientMount = useClientMount();
+  const [phase, setPhase] = useState<"playing" | "fading" | "done">(() =>
+    clientMount && introSeen() ? "done" : "playing",
+  );
 
   /** Hands the page back. Safe to call any number of times. */
   const unlock = useCallback(() => {
@@ -106,6 +144,19 @@ export function IntroOverlay({ intro }: { intro: IntroConfig }) {
   }, [unlock, finish]);
 
   useEffect(() => {
+    // Already seen in this session: no clip, no crossfade, no waiting. Both
+    // milestones are announced at once — there is nothing on screen for the
+    // page to wait behind — and the overlay goes.
+    if (introSeen()) {
+      fireCue();
+      markIntroDone();
+      const timer = window.setTimeout(() => {
+        setPhase("done");
+        document.getElementById(INTRO_SEEN_STYLE_ID)?.remove();
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+
     const video = videoRef.current;
     if (!video) {
       finish();
@@ -155,6 +206,10 @@ export function IntroOverlay({ intro }: { intro: IntroConfig }) {
     let fadeTimer = 0;
     const onPlaying = () => {
       video.removeEventListener("playing", onPlaying);
+      // The clip is really on screen: that is the moment it counts as seen.
+      // Not earlier — a visit that never played it (a deep link part-way down
+      // the page, autoplay refused) should still get the opening next time.
+      rememberIntro();
       // Both timers are measured back from the end of the clip, so the two cuts
       // hand over to the page at the same point in their own run.
       cueTimer = window.setTimeout(
@@ -172,8 +227,20 @@ export function IntroOverlay({ intro }: { intro: IntroConfig }) {
 
     // Autoplay is refused on some setups; there is nothing to fall back to but
     // the site itself, so hand it over immediately.
+    //
+    // An `AbortError` is not a refusal, though: it is this very element being
+    // given a source again before the first `play()` had settled — which is
+    // what React's development double-run of this effect does. Treating it as
+    // one ended the intro the instant it began, on every `next dev` page load:
+    // the hero came up at once and the overlay faded out under a clip that was
+    // still playing. The second `play()` is the one that counts; if nothing
+    // ever plays, the watchdog below still hands the page over.
     const started = video.play();
-    if (started && typeof started.catch === "function") started.catch(finish);
+    if (started && typeof started.catch === "function") {
+      started.catch((error: unknown) => {
+        if ((error as { name?: string } | null)?.name !== "AbortError") finish();
+      });
+    }
 
     // Watchdog: if playback never reaches the cue — stalled network, codec the
     // browser will not decode — the hero must not stay hidden.
@@ -222,6 +289,8 @@ export function IntroOverlay({ intro }: { intro: IntroConfig }) {
       style={style}
       aria-hidden="true"
       data-decor=""
+      // The hook the return-visit script in `page.tsx` hides this by.
+      data-intro-overlay=""
     >
       {/*
         No `src` and no `<source>` in the markup on purpose.

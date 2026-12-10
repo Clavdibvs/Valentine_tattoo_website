@@ -3,6 +3,7 @@ import { Fragment } from "react";
 import { artist, instagramProfile } from "@/config/site-config";
 import type { EditorialArticle as ArticleData, EditorialChapter, EditorialSource } from "@/content/editorial/types";
 import { formattedEditorialDate, editorialSchema } from "@/lib/editorial";
+import { jsonLd } from "@/lib/structured-data";
 import { OrnamentDivider } from "@/components/ornaments/OrnamentDivider";
 import { SigilStar } from "@/components/ornaments/SigilStar";
 import { EditorialButton } from "./EditorialButton";
@@ -117,7 +118,7 @@ export function EditorialArticle({ article }: { article: ArticleData }) {
   const navigation = [...article.chapters.map(({ id, label }) => ({ id, label })), { id: "faq", label: "FAQ" }];
   return (
     <article>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(editorialSchema(article)).replace(/</g, "\\u003c") }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={jsonLd(editorialSchema(article))} />
       <header id="home" className={styles.hero}>
         <nav aria-label="Breadcrumb" className={styles.breadcrumb}><Link prefetch={false} href="/">Valentine Tattoo</Link><span aria-hidden="true">/</span><Link prefetch={false} href="/journal">Journal</Link><span aria-hidden="true">/</span><span aria-current="page">{article.title}</span></nav>
         <div className={`text-pool ${styles.heroCopy}`}>

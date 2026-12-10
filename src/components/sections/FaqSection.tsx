@@ -7,11 +7,19 @@ import { ArrowRightIcon, ChevronDownIcon, InstagramIcon } from "@/components/ui/
 import { SectionHeading } from "@/components/ui/SectionHeading";
 import { faqContent } from "@/content/site-content";
 import { instagramProfile } from "@/config/site-config";
+import { homeSchema, jsonLd } from "@/lib/structured-data";
 
 import styles from "./FaqSection.module.css";
 
 /**
  * The FAQ, and the page's structured data.
+ *
+ * The script carries the home page's whole graph — the site, Valentina, the
+ * page and this FAQ, linked by `@id` — built by `homeSchema()` in
+ * `lib/structured-data.ts`. The FAQPage in it is generated from the same
+ * `faqContent.items` this section renders, so the two cannot drift — a schema
+ * that describes questions the page does not actually show is a manual action
+ * waiting to happen.
  *
  * ## Why `<details>` rather than a scripted accordion
  *
@@ -31,43 +39,11 @@ import styles from "./FaqSection.module.css";
  * a direct message — rather than leaving the visitor at the bottom of a list.
  */
 export function FaqSection() {
-  /**
-   * FAQPage structured data.
-   *
-   * This is the half of the section a person never sees and search engines act
-   * on: it is what lets an answer be pulled into a result page or an AI
-   * overview attributed to this site. It is generated from the same array the
-   * markup renders, so the two cannot drift — a schema that describes questions
-   * the page does not actually show is a manual action waiting to happen.
-   *
-   * Only FAQPage is emitted. LocalBusiness would be the obvious companion, but
-   * it wants a street address and opening hours, and neither has been supplied;
-   * inventing them to satisfy a schema validator would put false information
-   * about a real business into Google's index.
-   */
-  const faqSchema = {
-    "@context": "https://schema.org",
-    "@type": "FAQPage",
-    mainEntity: faqContent.items.map((item) => ({
-      "@type": "Question",
-      name: item.question,
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: item.answer,
-      },
-    })),
-  };
-
   return (
     <section id="faq" className={`section ${styles.faq}`} aria-labelledby="faq-title">
       {/* Structured data, per Next's JSON-LD guidance: a plain <script> tag,
           with `<` escaped so no answer could ever close it early. */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{
-          __html: JSON.stringify(faqSchema).replace(/</g, "\\u003c"),
-        }}
-      />
+      <script type="application/ld+json" dangerouslySetInnerHTML={jsonLd(homeSchema())} />
 
       <SideGlyphRail side="left" index="08" />
       <SideGlyphRail side="right" words={["PROCESSO", "GHOSTLINES", "PREVENTIVO"]} />

@@ -30,7 +30,11 @@ type Common = {
 type AnchorProps = Common & {
   href: string;
   external?: boolean;
-  onClick?: never;
+  /**
+   * Runs alongside the navigation, never instead of it — the mobile menu uses
+   * it to close itself as its call to action is followed.
+   */
+  onClick?: () => void;
   type?: never;
   disabled?: never;
   "aria-label"?: string;
@@ -161,6 +165,7 @@ export function ChromeButton(props: ChromeButtonProps) {
         href={props.href}
         className={classes}
         aria-label={props["aria-label"]}
+        onClick={props.onClick}
         {...externalProps}
         {...interaction}
       >

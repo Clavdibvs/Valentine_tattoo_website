@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
-import { artist, instagramProfile, siteUrl } from "@/config/site-config";
+import { artist, siteUrl } from "@/config/site-config";
 import type { EditorialArticle } from "@/content/editorial/types";
+import { schemaIds, siteEntities } from "@/lib/structured-data";
 
 export const journalPath = "/journal";
 export const articlePath = (article: EditorialArticle) => `${journalPath}/${article.slug}`;
@@ -23,40 +24,46 @@ export function editorialMetadata(article: EditorialArticle): Metadata {
   };
 }
 
+/**
+ * A content date as the full ISO 8601 datetime Google's Article markup asks
+ * for — a bare date is reported as an invalid datetime without a time zone.
+ * The content records only the day, so it is stated as noon in Rome with
+ * Rome's offset on that day, which keeps it on the same date for any reader.
+ */
+function editorialDateTime(date: string) {
+  const offset = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Rome", timeZoneName: "longOffset" })
+    .formatToParts(new Date(`${date}T12:00:00Z`))
+    .find((part) => part.type === "timeZoneName")?.value.replace("GMT", "");
+  return `${date}T12:00:00${offset || "+00:00"}`;
+}
+
+/**
+ * The article's graph. "Valentine Tattoo", the byline, is Valentina's own
+ * name for her work, so author and publisher are her `Person` node — see
+ * `lib/structured-data.ts` for why the brand is not an `Organization`.
+ */
 export function editorialSchema(article: EditorialArticle) {
   const url = `${siteUrl}${articlePath(article)}`;
-  const brandId = `${siteUrl}/#brand`;
-  const artistId = `${siteUrl}/#valentina-stucchi`;
   return {
     "@context": "https://schema.org",
     "@graph": [
-      { "@type": "Organization", "@id": brandId, name: artist.brand, url: siteUrl, sameAs: [instagramProfile.url] },
-      {
-        "@type": "Person", "@id": artistId, name: artist.name, alternateName: artist.brand, jobTitle: artist.role,
-        url: `${siteUrl}/#about`, image: `${siteUrl}/images/valentina/portrait.webp`,
-        sameAs: [instagramProfile.url], knowsAbout: ["Cyber Tribal", "Neo Tribal", "Biomechanical Tattoo", "Dark Ornamental"],
-        workLocation: {
-          "@type": "Place", name: artist.studio,
-          address: { "@type": "PostalAddress", addressLocality: artist.city, addressRegion: "Puglia", addressCountry: "IT" },
-          containedInPlace: { "@type": "Place", name: "Provincia di Bari" },
-        },
-      },
+      ...siteEntities(),
       {
         "@type": "WebPage", "@id": url, url, name: article.title,
-        inLanguage: "it-IT", description: article.description,
+        inLanguage: "it-IT", description: article.description, isPartOf: { "@id": schemaIds.website },
         breadcrumb: { "@id": `${url}#breadcrumb` }, mainEntity: { "@id": `${url}#article` },
       },
       {
         "@type": "Article", "@id": `${url}#article`, mainEntityOfPage: { "@id": url },
         headline: article.headline, description: article.description,
-        inLanguage: "it-IT", datePublished: article.datePublished, dateModified: article.dateModified,
-        author: { "@id": brandId }, publisher: { "@id": brandId },
+        inLanguage: "it-IT", datePublished: editorialDateTime(article.datePublished), dateModified: editorialDateTime(article.dateModified),
+        author: { "@id": schemaIds.person }, publisher: { "@id": schemaIds.person },
         image: [
           `${siteUrl}${article.ogImage}`,
           ...article.chapters.flatMap((chapter) => chapter.type === "portfolio" ? chapter.images.map((image) => `${siteUrl}${image.src}-1200.webp`) : []),
         ],
         about: article.topics.map((name) => ({ "@type": "Thing", name })),
-        mentions: { "@id": artistId }, citation: article.sources.map((source) => source.url),
+        mentions: { "@id": schemaIds.person }, citation: article.sources.map((source) => source.url),
       },
       {
         "@type": "BreadcrumbList", "@id": `${url}#breadcrumb`,
@@ -72,6 +79,22 @@ export function editorialSchema(article: EditorialArticle) {
           "@type": "Question", name: faq.question,
           acceptedAnswer: { "@type": "Answer", text: faq.answer },
         })),
+      },
+    ],
+  };
+}
+
+/** The Journal index: a collection page of the site, pointing at each article's node. */
+export function journalSchema(articles: EditorialArticle[], description: string) {
+  const url = `${siteUrl}${journalPath}`;
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      ...siteEntities(),
+      {
+        "@type": "CollectionPage", "@id": url, url, name: "Journal",
+        inLanguage: "it-IT", description, isPartOf: { "@id": schemaIds.website },
+        hasPart: articles.map((article) => ({ "@id": `${siteUrl}${articlePath(article)}#article` })),
       },
     ],
   };

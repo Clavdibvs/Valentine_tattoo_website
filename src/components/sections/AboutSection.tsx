@@ -84,7 +84,9 @@ export function AboutSection() {
         {/* -------------------------------------------------------------- */}
         {/* Copy                                                            */}
         {/* -------------------------------------------------------------- */}
-        <div className={`text-pool ${styles.copyArea}`} data-reveal="">
+        {/* `data-quiet`: on a phone the artwork is turned down behind these
+            paragraphs — see the text pool in globals.css. */}
+        <div className={`text-pool ${styles.copyArea}`} data-reveal="" data-quiet="">
           <p className={styles.lead} data-reveal-child="" data-scrub-words="">
             {lead.map((segment, i) => (
               <span key={i} className={segment.emphasis ? styles.leadStrong : undefined}>

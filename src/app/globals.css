@@ -454,6 +454,51 @@ ol {
   );
 }
 
+/*
+ * Long-form copy on a phone: `data-quiet` on a text pool.
+ *
+ * The pool above is an ellipse, which is the right shape on a wide screen —
+ * the column sits in the middle of it and the ornaments are far off at the
+ * edges. On a phone the column runs nearly edge to edge, and that is exactly
+ * where the ornaments are: the ellipse has faded to nothing by the first and
+ * last letters of every line, so the strokes ran straight under them. With the
+ * drawn plates and the light blade those strokes are brighter than they were.
+ *
+ * So for copy that is actually read — paragraphs, not a heading and a line —
+ * the pool becomes a band: full width, out to the screen's own edges, at one
+ * strength across, feathered only above and below. It has no sides to see, so
+ * it still does not read as a box; the artwork is simply quieter for as long
+ * as there are paragraphs over it, and comes back between one block and the
+ * next. The ellipse stays on top of it, so the middle is as dark as before.
+ *
+ * Opt-in, per block. Section intros keep the ellipse: they are two lines in
+ * the middle of the screen, and dimming the edges beside every one of them
+ * would mute the artwork down the whole page.
+ */
+@media (max-width: 1023px) {
+  .text-pool[data-quiet]::before {
+    --quiet: 0.62;
+    --quiet-feather: 4.5rem;
+
+    inset: calc(-1 * var(--quiet-feather)) calc(-1 * var(--gutter));
+    background:
+      radial-gradient(
+        closest-side,
+        rgba(5, 5, 5, 0.86) 0%,
+        rgba(5, 5, 5, 0.74) 48%,
+        rgba(5, 5, 5, 0.38) 78%,
+        rgba(5, 5, 5, 0) 100%
+      ),
+      linear-gradient(
+        180deg,
+        rgba(5, 5, 5, 0) 0%,
+        rgba(5, 5, 5, var(--quiet)) var(--quiet-feather),
+        rgba(5, 5, 5, var(--quiet)) calc(100% - var(--quiet-feather)),
+        rgba(5, 5, 5, 0) 100%
+      );
+  }
+}
+
 /* Index numeral — Bodoni figures used for chapters and list items. Upright:
    only the roman cut is shipped, and a synthesised italic would slant the
    hairlines rather than draw true italic figures. */
@@ -646,6 +691,15 @@ ol {
     scroll-behavior: auto;
   }
 
+  /* Route transitions: the pages swap at once. The universal rule below does
+     not reach the transition's own pseudo-elements. */
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  ::view-transition-group(*) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+  }
+
   *,
   *::before,
   *::after {
@@ -743,6 +797,61 @@ ol {
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 420ms;
+}
+
+/*
+ * Route transitions (RouteTransition, EditorialImage).
+ *
+ * Between the home page, the Journal and an article the screen cross-fades —
+ * the root rule above — and where the same cover photograph is on both pages
+ * it travels from one place to the other instead of being swapped. Same curve
+ * and same `cover` fit as the lightbox morph, so the two read as one gesture.
+ */
+.route-mark {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+::view-transition-group(.journal-cover) {
+  animation-duration: 640ms;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+::view-transition-old(.journal-cover),
+::view-transition-new(.journal-cover) {
+  height: 100%;
+  object-fit: cover;
+}
+
+/*
+ * The page that is being left fades out; it is not cut.
+ *
+ * React takes the root out of a transition whenever the change is all enter
+ * and exit — a whole page replaced counts as that — by pinning the root group
+ * at `opacity: 0` with a scripted animation. The outgoing screen has already
+ * been captured by then, with its own fade-out attached, and is simply never
+ * shown. An `!important` declaration outranks an animation in the cascade, so
+ * this one line puts it back: the old screen dissolves over the new page, which
+ * is live underneath and already playing its own entrance.
+ *
+ * It is the screen exactly as it was painted — one snapshot, the size of the
+ * viewport — which is why this is preferred to wrapping each page in a named
+ * layer: no ten-thousand-pixel capture, no blend mode or glass panel cut off
+ * from what it sits on. Should React stop capturing the root, the rule matches
+ * nothing and the pages cut as they did before.
+ */
+::view-transition-group(root) {
+  opacity: 1 !important;
+}
+
+/* The overlay a transition draws would otherwise swallow every tap and every
+   scroll until it ends; the live page underneath stays in reach. */
+::view-transition {
+  pointer-events: none;
 }
 
 /* --------------------------------------------------------------------------
