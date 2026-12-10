@@ -76,3 +76,142 @@
   mix-blend-mode: multiply;
   background: var(--color-bg);
 }
+
+/* --------------------------------------------------------------------------
+   The blade — phones only
+
+   A band of light the artwork travels through. It is pinned to the screen
+   while the plates scroll underneath, so every ornament crossing it flares and
+   settles again: the metal is lit by a lamp that stays where it is, which is
+   what makes a drawn line read as a polished one.
+
+   It is a second colour-dodge, outside the molten group on purpose. Inside it
+   the group is already at its ceiling — the matte itself is the brightest
+   thing the group can hold, and light added under a multiply can only ever
+   tint it darker. Out here the dodge is a plain gain on what is beneath:
+   black divided by anything is still black, so no matte is needed and the
+   empty centre of the page stays empty. What it lifts is what the molten pass
+   leaves grey — the soft bodies of the strokes and the bloom around them.
+
+   Black in the gradient is the identity for colour-dodge, so the band fades
+   to black rather than to transparent and there is no alpha to composite.
+   That only holds over an opaque backdrop, and the molten group directly
+   beneath is one: the painted strip's alpha dips across every plate join, but
+   the group's matte is opaque edge to edge and fills those dips with black.
+   So the blade must stay above the group and arrive with it — on its own it
+   would paint itself as a grey bar wherever the strip thins. (A floor in the
+   page tone under the strip was tried instead; it works, but it raises each
+   join by one level of grey that the dodge then doubles.)
+
+   The colours are the molten field's own, at dodge strength: its violet on
+   the upper edge, near-white through the middle, its pink on the lower. An
+   ornament crossing the band therefore passes through the palette instead of
+   simply getting brighter — the dispersion a real edge of light has.
+   -------------------------------------------------------------------------- */
+
+.blade {
+  display: none;
+}
+
+@media (max-width: 1023px) and (prefers-reduced-motion: no-preference) {
+  .blade {
+    display: block;
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 100vh;
+    height: 100lvh;
+    /* Same level as the molten group and later in the document: above it. */
+    z-index: 1;
+    overflow: hidden;
+
+    mix-blend-mode: color-dodge;
+
+    /* Arrives with the molten layer, and for the same reason: never over the
+       opening clip. */
+    opacity: 0;
+    transition: opacity 2s ease;
+
+    /* Held over the viewport by the same transform as the WebGL surface. */
+    will-change: transform;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .blade[data-lit] {
+    opacity: var(--blade-opacity, 1);
+  }
+
+  /*
+   * The band itself, and nothing but the band.
+   *
+   * It is only as tall as the light is deep. An earlier version was three
+   * screens tall with the band at its middle, so that it could travel without
+   * its ends showing — and that is a texture of some forty megabytes on a
+   * phone, nearly all of it black. This one is about a third of a screen: the
+   * gradient reaches black at its own top and bottom edge, so there is no end
+   * to hide, and it is moved bodily instead.
+   *
+   * Wider than the screen because it is tilted, and its corners would
+   * otherwise come into view.
+   *
+   * Two backgrounds. The lower is the band, composed in `MoltenBackdrop.tsx`
+   * with every other dial. Over it lies a veil of black across the middle —
+   * black being the identity, it simply turns the light down there — so the
+   * band is at full strength over the two columns of ornament and holds back
+   * behind the copy. Its stops are the screen's 14%, 40%, 60% and 86%,
+   * restated for a box that overhangs the screen by a fifth on each side.
+   */
+  .beam {
+    position: absolute;
+    left: -20%;
+    right: -20%;
+    top: calc(50% - var(--blade-depth, 34vh) / 2);
+    height: var(--blade-depth, 34vh);
+    background:
+      linear-gradient(
+        90deg,
+        rgba(0, 0, 0, 0) 24.3%,
+        rgba(0, 0, 0, var(--blade-centre-shade, 0.6)) 42.9%,
+        rgba(0, 0, 0, var(--blade-centre-shade, 0.6)) 57.1%,
+        rgba(0, 0, 0, 0) 75.7%
+      ),
+      var(--blade-band, none);
+
+    rotate: var(--blade-tilt, 10deg);
+    translate: 0 -12lvh;
+
+    /*
+     * It falls through the screen once as it arrives — the light catching the
+     * plate the clip has just handed over — and then breathes: a slow rise and
+     * fall, so the page is never quite still even when nobody is scrolling.
+     * `translate` only; neither animation ever leaves the compositor.
+     */
+    animation:
+      blade-arrive 3.2s cubic-bezier(0.22, 0.61, 0.36, 1) both,
+      blade-breathe 13s ease-in-out 3.2s infinite alternate;
+    will-change: translate;
+  }
+}
+
+/* In `lvh`, like the surface the blade is pinned with, so the band holds its
+   place while a phone's address bar slides away. No `vh` fallback is written:
+   the build's browser targets all have the unit, and it strips the fallback. */
+@keyframes blade-arrive {
+  from {
+    translate: 0 -84lvh;
+  }
+  to {
+    translate: 0 -12lvh;
+  }
+}
+
+@keyframes blade-breathe {
+  from {
+    translate: 0 -12lvh;
+  }
+  to {
+    translate: 0 15lvh;
+  }
+}

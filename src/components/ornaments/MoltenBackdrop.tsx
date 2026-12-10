@@ -147,13 +147,102 @@ const COMPOSITE = {
   "--molten-opacity": 1,
   "--molten-matte-gain": 1.7,
   "--molten-matte-contrast": 1,
+  /*
+   * The same dial for the portrait plates, which are drawings rather than
+   * renders (see `scripts/build-backdrops.mjs`). 1.7 was set on hairlines; on
+   * an airbrushed tube it takes the whole width to white and the shading —
+   * the hand in it — is gone. At 1.3 only the core of each stroke burns out
+   * and the body keeps its gradient. Read below 1024px, in
+   * `PageBackdrop.module.css`.
+   */
+  "--molten-matte-gain-mobile": 1.3,
+} as React.CSSProperties;
+
+/**
+ * The blade of light — phones only. What it is and why it sits outside the
+ * molten group is in `MoltenBackdrop.module.css`; these are its dials.
+ *
+ * The three colours are not colours to look at. Colour-dodge divides what is
+ * underneath by what is left of white, so each channel here is a gain: 0.5
+ * doubles the grey beneath it, 0.67 triples it, and 1 would turn every grey to
+ * white. That is why the core stays near a half — past that the strokes lose
+ * their shading, which is the one thing the drawn plates have that the renders
+ * did not.
+ *
+ *   opacity  strength of the whole pass. 0 switches it off.
+ *   core     the middle of the band: close to neutral, leaning violet.
+ *   lead     what the core drifts toward on the band's upper edge — the molten
+ *            field's violet.
+ *   trail    the same on its lower edge — the field's pink. An ornament
+ *            scrolling up through the band warms from pink, through white, to
+ *            violet, instead of simply getting brighter and darker again.
+ *   depth    how deep the band is, in hundredths of the screen's height,
+ *            from where it leaves black to where it returns to it. Soft all
+ *            the way across, so it reads as about half that.
+ *   tilt     the band's angle, in degrees. 0 is level; 10 drops it toward the
+ *            right edge, so the two columns of ornament catch it a moment
+ *            apart.
+ *   centre   how much of the band survives over the middle of the screen,
+ *            where the copy is. The ornaments live at the edges; an arch
+ *            lighting up behind a paragraph helps nobody read it.
+ */
+const BLADE = {
+  opacity: 1,
+  core: [0.52, 0.47, 0.64],
+  lead: [0.34, 0.22, 0.9],
+  trail: [0.9, 0.36, 0.78],
+  depth: 34,
+  tilt: 10,
+  centre: 0.4,
+} as const;
+
+/**
+ * The band as a gradient.
+ *
+ * Built from many stops on a raised-cosine profile rather than written as
+ * three. A CSS gradient is straight between its stops, so three of them make
+ * a tent: a corner at the peak and one at each foot, and the eye finds a
+ * corner in a gradient at once — it reads as a hairline lying across the
+ * page. The raised cosine has no slope where it meets black and none at its
+ * crest, and seventeen stops are enough that the straight pieces between them
+ * cannot be seen.
+ */
+function bladeBand(): string {
+  const STEPS = 16;
+  const stops: string[] = [];
+  for (let i = 0; i <= STEPS; i++) {
+    const t = (i / STEPS) * 2 - 1;
+    const bell = Math.cos((t * Math.PI) / 2) ** 2;
+    const edge = t < 0 ? BLADE.lead : BLADE.trail;
+    const drift = Math.abs(t) ** 1.5;
+    const rgb = BLADE.core.map((core, channel) =>
+      Math.round(255 * bell * (core + (edge[channel] - core) * drift)),
+    );
+    stops.push(`rgb(${rgb.join(" ")}) ${((i / STEPS) * 100).toFixed(2)}%`);
+  }
+  return `linear-gradient(180deg, ${stops.join(", ")})`;
+}
+
+const BLADE_STYLE = {
+  "--blade-opacity": BLADE.opacity,
+  "--blade-band": bladeBand(),
+  "--blade-depth": `${BLADE.depth}lvh`,
+  "--blade-tilt": `${BLADE.tilt}deg`,
+  "--blade-centre-shade": 1 - BLADE.centre,
 } as React.CSSProperties;
 
 export function MoltenBackdrop({
   waitForIntro,
+  blade = true,
   children,
 }: {
   waitForIntro: boolean;
+  /**
+   * Whether the blade of light is drawn. Reading pages turn it off: their
+   * scrim covers all but a sliver of the artwork, so the pass would cost a
+   * full-screen blend on a long article and light almost nothing.
+   */
+  blade?: boolean;
   /** The matte: a second copy of the plate strip, supplied by `PageBackdrop`. */
   children: ReactNode;
 }) {
@@ -162,6 +251,7 @@ export function MoltenBackdrop({
   const [lit, setLit] = useState(false);
   const layerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const bladeRef = useRef<HTMLDivElement>(null);
 
   // Scheduled rather than set inline, here and below: `onIntroDone` calls back
   // synchronously when the intro is already over, and a `setState` reached from
@@ -234,7 +324,10 @@ export function MoltenBackdrop({
       const layer = layerRef.current;
       const viewport = viewportRef.current;
       if (!layer || !viewport) return;
-      viewport.style.transform = `translate3d(0, ${-layer.getBoundingClientRect().top}px, 0)`;
+      const hold = `translate3d(0, ${-layer.getBoundingClientRect().top}px, 0)`;
+      viewport.style.transform = hold;
+      // The blade shares the layer's origin, so the same offset pins it too.
+      if (bladeRef.current) bladeRef.current.style.transform = hold;
     };
     const request = () => {
       if (!raf) raf = requestAnimationFrame(sync);
@@ -260,23 +353,40 @@ export function MoltenBackdrop({
   }, [mounted]);
 
   return (
-    <div
-      ref={layerRef}
-      className={styles.layer}
-      style={COMPOSITE}
-      data-lit={lit ? "" : undefined}
-      aria-hidden="true"
-      data-decor=""
-    >
-      {mounted ? (
-        <div ref={viewportRef} className={styles.viewport}>
-          <MoltenMetal {...MOLTEN} />
+    <>
+      <div
+        ref={layerRef}
+        className={styles.layer}
+        style={COMPOSITE}
+        data-lit={lit ? "" : undefined}
+        aria-hidden="true"
+        data-decor=""
+      >
+        {mounted ? (
+          <div ref={viewportRef} className={styles.viewport}>
+            <MoltenMetal {...MOLTEN} />
+          </div>
+        ) : null}
+
+        {/* The matte. Present from the start so it shares the backdrop's tween;
+            invisible until the field above arrives. */}
+        <div className={styles.matte}>{children}</div>
+      </div>
+
+      {/* The blade of light. Mounted with the field so its opening pass starts
+          when the visitor can see it, and never under reduced motion. */}
+      {mounted && blade ? (
+        <div
+          ref={bladeRef}
+          className={styles.blade}
+          style={BLADE_STYLE}
+          data-lit={lit ? "" : undefined}
+          aria-hidden="true"
+          data-decor=""
+        >
+          <span className={styles.beam} />
         </div>
       ) : null}
-
-      {/* The matte. Present from the start so it shares the backdrop's tween;
-          invisible until the field above arrives. */}
-      <div className={styles.matte}>{children}</div>
-    </div>
+    </>
   );
 }

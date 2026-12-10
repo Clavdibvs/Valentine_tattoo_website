@@ -47,8 +47,8 @@ Sono ricolorabili, scalano senza perdita e pesano complessivamente pochi KB.
 
 ## 1b. Sfondi ornamentali — ✅ presenti (forniti dal cliente)
 
-Cinque piastre desktop e quattro mobile, disegnate per proseguire l'una
-nell'altra. Composte da `PageBackdrop` come **striscia unica** dietro tutto il
+Cinque piastre desktop (render) e quattro mobile (disegnate a mano da
+Valentina), pensate per proseguire l'una nell'altra. Composte da `PageBackdrop` come **striscia unica** dietro tutto il
 documento in `mix-blend-mode: screen`, non una per sezione.
 
 | Asset | Sorgente | Export |
@@ -58,8 +58,10 @@ documento in `mix-blend-mode: screen`, non una per sezione.
 | `instagram-desktop-*` | `Desktop/3.png` | 40–132 KB |
 | `booking-desktop-*` | `Desktop/4.png` | 32–112 KB |
 | `booking-tail-desktop-*` | `Desktop/5.png` | 33–116 KB |
-| `hero-mobile-{480,760,1080}.webp` | `new references/Mobile/1.png` | 12–58 KB |
-| `about-mobile-*` · `instagram-mobile-*` · `booking-mobile-*` | `Mobile/2–4.png` | idem |
+| `hero-mobile-{480,760,1080}.webp` | `NEW MOBILE BACKGROUND PICTURES/IMG_2448 (1).PNG`, ruotata di 180° | 9–29 KB |
+| `about-mobile-*` | `…/IMG_2416.PNG` | 10–31 KB |
+| `instagram-mobile-*` | `…/IMG_2415.PNG` | 12–38 KB |
+| `booking-mobile-*` | `…/IMG_2413.PNG` | 12–38 KB |
 
 **Le piastre sono ritagliate.** Ogni sorgente è una schermata autonoma: porta la
 propria cornice, una riga sottile in alto (~0,5%) e un'altra in basso (81–99%
@@ -74,15 +76,43 @@ ai bordi laterali e corrono per tutta l'altezza, quindi il ritaglio non toglie
 nulla di significativo. La cornice esterna della pagina è disegnata una sola
 volta in CSS (`.page-frame`).
 
+**Le piastre mobile sono disegnate a mano** (dicembre 2026). Valentina le ha
+ridisegnate ricalcando i render che sostituiscono — stesse forme, stessi punti —
+e questo le rende un sorgente di tipo diverso. Lo script le tratta a parte:
+
+- **Abbinamento.** I file hanno il nome del rullino, non quello dello slot.
+  Quale disegno sostituisce quale piastra è stato stabilito per correlazione con
+  le quattro originali (0,84–0,88 con la propria, al più 0,63 con le altre) ed è
+  fissato in `MOBILE_PLATES`. I vecchi render restano in `new references/Mobile/`
+  e non sono più letti.
+- **L'hero è arrivata capovolta.** Combacia con l'originale solo ruotata di 180°
+  (0,88 contro −0,06 così com'è), e allora si registra entro un pixel. Lo script
+  la raddrizza: il video di apertura termina sulla composizione originale, e una
+  piastra orientata al contrario salterebbe proprio nel passaggio che deve
+  restare invisibile. Per usarla com'è stata consegnata: `rotate: 0`.
+- **Ritaglio fisso.** Non avendo cornici, la misura automatica non aveva nulla
+  da trovare; le bande sono quelle con cui erano tagliate le piastre precedenti,
+  alla riga. I file mantengono nomi e dimensioni, e il ritaglio dell'intro non
+  si sposta.
+- **Gradazione.** Un disegno ad aerografo non risponde alla pagina come un
+  render: senza correzione resta fumo grigio accanto alle scritte cromate, e il
+  colour-dodge del layer molten — tarato su linee sottili — ne brucia le
+  sfumature in un nastro bianco piatto. `GRADE` applica livelli, una curva che
+  approfondisce i mezzi toni, un'alonatura a due raggi tinta del viola del
+  molten e una leggera dominante fredda. Il nero resta nero. Ogni valore è
+  commentato nello script.
+
 Per rigenerarle dopo aver sostituito un sorgente:
 
 ```bash
 npm i --no-save sharp
-node scripts/build-backdrops.mjs
+node scripts/build-backdrops.mjs                # entrambe le serie
+node scripts/build-backdrops.mjs --only=mobile  # lascia intatti i file desktop
 ```
 
-I PNG sorgente (~60 MB in totale) restano fuori dal repository: sono ignorati in
-`.gitignore` e solo i WebP ottimizzati vengono versionati (~1,5 MB).
+I sorgenti restano fuori dal repository — i PNG desktop (~60 MB in totale) e i
+quattro disegni in `NEW MOBILE BACKGROUND PICTURES/` (2,4 MB): sono ignorati in
+`.gitignore` e solo i WebP ottimizzati vengono versionati.
 
 ---
 
