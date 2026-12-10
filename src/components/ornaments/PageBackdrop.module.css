@@ -252,6 +252,16 @@
     brightness(var(--molten-matte-gain, 1.5));
 }
 
+/* The portrait plates are drawings, and take a gentler matte than the renders
+   — the reason is with the dial, in `MoltenBackdrop.tsx`. After the rule above
+   on purpose: same specificity, so the later one has to be this one. */
+@media (max-width: 1023px) {
+  .matteStrip .image {
+    filter: grayscale(1) contrast(var(--molten-matte-contrast, 1.02))
+      brightness(var(--molten-matte-gain-mobile, var(--molten-matte-gain, 1.5)));
+  }
+}
+
 /* Reading pages keep the composited artwork visible at the edges while a
    wider, darker scrim protects every text column from the chrome behind it. */
 .editorial .scrim {

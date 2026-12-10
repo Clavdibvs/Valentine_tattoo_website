@@ -144,6 +144,24 @@ impilate si ripeterebbero come bordi lungo la pagina: vedi
 `scripts/build-backdrops.mjs` e ASSETS.md. Per sostituire un'immagine si
 rimpiazza il sorgente e si rilancia lo script.
 
+**Sotto i 1024px le piastre sono i disegni a mano di Valentina**, non i render
+del desktop, e tre cose le accompagnano — tutte limitate al mobile:
+
+- una **gradazione** applicata in fase di build (livelli, curva, alonatura
+  viola), perché il tratto ad aerografo regga accanto al cromo dell'interfaccia:
+  `GRADE` in `scripts/build-backdrops.mjs`;
+- un **matte più leggero** per il layer molten (`--molten-matte-gain-mobile`,
+  1,3 contro 1,7), così il dodge accende solo il cuore del tratto e ne lascia
+  leggere le sfumature;
+- la **lama di luce**: una fascia di luce nei colori del molten, fissa sullo
+  schermo, attraverso cui gli ornamenti passano scorrendo. È un secondo
+  colour-dodge sopra il gruppo molten; attraversa lo schermo una volta alla
+  fine dell'intro e poi respira lentamente. Non esiste con
+  `prefers-reduced-motion` né sulle pagine di lettura.
+
+Le manopole di matte e lama sono tutte in `MoltenBackdrop.tsx` (`COMPOSITE`,
+`BLADE`); per spegnere la lama basta `opacity: 0`.
+
 **Divisione delle librerie di animazione** (nessuna proprietà è animata da due
 librerie sullo stesso elemento):
 
@@ -178,7 +196,7 @@ JavaScript o con `prefers-reduced-motion` la pagina è completa e ferma (verific
 nessun elemento resta nascosto, nessuno split resta nel DOM).
 
 **Lo sfondo non è animato da questo sistema**: piastre, ordine, parallasse e layer
-molten sono invariati. Gli unici elementi aggiunti sopra lo sfondo sono
+molten hanno le proprie regole (sopra, in «Sfondo ornamentale»). Gli unici elementi aggiunti sopra lo sfondo sono
 d'interfaccia: il misuratore di scroll sul bordo della cornice
 (`ScrollMeter`, solo desktop) e il cursore (`CursorFollower`, solo mouse); per
 toglierli basta rimuoverli da `page.tsx`.

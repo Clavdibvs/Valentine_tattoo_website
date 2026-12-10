@@ -94,7 +94,7 @@ export function PageBackdrop({ waitForIntro = false, variant = "home" }: { waitF
         luminance matte — the same component, so the matte cannot drift out of
         step with the artwork it is matting.
       */}
-      <MoltenBackdrop waitForIntro={waitForIntro}>
+      <MoltenBackdrop waitForIntro={waitForIntro} blade={variant === "home"}>
         <PlateStrip opening={opening} matte />
       </MoltenBackdrop>
 
