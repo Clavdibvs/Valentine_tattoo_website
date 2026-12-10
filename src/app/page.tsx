@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
+
 import { CursorFollower } from "@/components/animation/CursorFollower";
 import { IntroOverlay } from "@/components/animation/IntroOverlay";
+import { RouteTransition } from "@/components/animation/RouteTransition";
 import { ScrollAnimations } from "@/components/animation/ScrollAnimations";
 import { ScrollMeter } from "@/components/animation/ScrollMeter";
 import { SiteFooter } from "@/components/layout/SiteFooter";
@@ -15,6 +18,18 @@ import { HomeJournalSection } from "@/components/sections/HomeJournalSection";
 import { InstagramSection } from "@/components/sections/InstagramSection";
 import { a11yContent } from "@/content/site-content";
 import { resolveIntro } from "@/lib/intro";
+import { INTRO_REPLAY_PARAM, INTRO_SEEN_KEY, INTRO_SEEN_STYLE_ID } from "@/lib/intro-timing";
+
+export const metadata: Metadata = {
+  /**
+   * The page is reachable with query strings appended by ad and social
+   * referrers (`?fbclid=`, `?utm_source=`), and each of those is a distinct URL
+   * to a crawler. The canonical says they are all the same page.
+   */
+  alternates: {
+    canonical: "/",
+  },
+};
 
 export default function Home() {
   // Decided on the server so the animation layer knows whether to wait before
@@ -41,11 +56,19 @@ export default function Home() {
             actually see it, and only the cut their viewport needs. The video
             element itself gets its source on hydration; this just means the
             bytes are already arriving by then.
+
+            A visitor who has already seen the clip in this session gets
+            neither the download nor the overlay: the script hides the
+            overlay's markup before the first paint, and the component stands
+            down when it hydrates. See "Once per session" in `intro-timing.ts`.
           */}
           <script
             dangerouslySetInnerHTML={{
               __html: `(function(){try{
 if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+if(!new URLSearchParams(location.search).has(${JSON.stringify(INTRO_REPLAY_PARAM)})&&sessionStorage.getItem(${JSON.stringify(INTRO_SEEN_KEY)})==='1'){
+var s=document.createElement('style');s.id=${JSON.stringify(INTRO_SEEN_STYLE_ID)};s.textContent='[data-intro-overlay]{display:none!important}';
+document.head.appendChild(s);return;}
 var portrait=matchMedia('(max-width: 1023px)').matches;
 var href=portrait?${JSON.stringify(intro.mobile ?? intro.desktop)}:${JSON.stringify(intro.desktop ?? intro.mobile)};
 if(!href)return;
@@ -93,6 +116,9 @@ document.head.appendChild(l);}catch(e){}})();`,
           charge running down the frame, and the follower ring. */}
       <ScrollMeter />
       <CursorFollower />
+
+      {/* Leaving for the Journal and coming back cross-fade. */}
+      <RouteTransition />
     </>
   );
 }

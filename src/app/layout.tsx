@@ -74,14 +74,9 @@ export const metadata: Metadata = {
     title: siteMetadata.title,
     description: siteMetadata.description,
   },
-  /**
-   * The page is reachable with query strings appended by ad and social
-   * referrers (`?fbclid=`, `?utm_source=`), and each of those is a distinct URL
-   * to a crawler. The canonical says they are all the same page.
-   */
-  alternates: {
-    canonical: "/",
-  },
+  /* No `alternates` here: metadata is inherited, so a canonical set in the root
+     layout would name the home as the canonical of every route that forgot its
+     own. Each page declares its canonical — the home's is in `page.tsx`. */
   other: {
     "instagram:creator": instagramProfile.handleWithAt,
   },
@@ -151,6 +146,12 @@ export default function RootLayout({
     <html
       lang={siteMetadata.lang}
       className={`${displayFont.variable} ${sansFont.variable}`}
+      /* `html` scrolls smoothly (globals.css), which is right for the anchors
+         in the menu and wrong for a change of page: Next 16 no longer
+         suspends it on its own, so going from the Journal back to the home
+         page slid the whole document down to the footer. This attribute asks
+         Next to switch it off for the length of a route change. */
+      data-scroll-behavior="smooth"
       /* The pre-paint bootstrap below mutates this element's class and
          attributes before React hydrates — expected, not a real mismatch. */
       suppressHydrationWarning

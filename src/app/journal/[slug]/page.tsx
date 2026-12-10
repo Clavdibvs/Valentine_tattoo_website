@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { RouteTransition } from "@/components/animation/RouteTransition";
 import { EditorialArticle } from "@/components/editorial/EditorialArticle";
 import { editorialArticles, findEditorialArticle } from "@/content/editorial/articles";
 import { editorialMetadata } from "@/lib/editorial";
@@ -14,5 +15,10 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function ArticlePage({ params }: { params: Promise<{ slug: string }> }) {
   const article = findEditorialArticle((await params).slug);
   if (!article) notFound();
-  return <EditorialArticle article={article} />;
+  return (
+    <>
+      <RouteTransition />
+      <EditorialArticle article={article} />
+    </>
+  );
 }

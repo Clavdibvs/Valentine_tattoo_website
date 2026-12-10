@@ -6,8 +6,9 @@ import { useCallback, useEffect, useId, useRef } from "react";
 import { playDecode } from "@/components/animation/motion-kit";
 import { CornerSigil } from "@/components/ornaments/SigilOrnament";
 import { SigilStar } from "@/components/ornaments/SigilStar";
-import { CloseIcon, InstagramIcon, WhatsAppIcon } from "@/components/ui/Icons";
-import { a11yContent } from "@/content/site-content";
+import { ChromeButton } from "@/components/ui/ChromeButton";
+import { ArrowRightIcon, CloseIcon, InstagramIcon, WhatsAppIcon } from "@/components/ui/Icons";
+import { a11yContent, heroContent, siteChromeContent } from "@/content/site-content";
 import { instagramProfile, navItems, whatsapp } from "@/config/site-config";
 import type { SectionId } from "@/config/site-config";
 import { useScrollLock } from "@/lib/scroll-lock";
@@ -202,6 +203,21 @@ export function MobileMenu({
 
             <motion.div className={styles.footer} variants={item}>
               <span className={styles.divider} aria-hidden="true" />
+
+              {/* The one thing the site asks of a visitor, where intent is
+                  highest: someone who opened the menu is looking for where to
+                  go next. Same label and same destination as the hero's. */}
+              <ChromeButton
+                href="#booking"
+                variant="solid"
+                block
+                onClick={onClose}
+                icon={<SigilStar size={14} />}
+                trailing={<ArrowRightIcon size={17} />}
+              >
+                {heroContent.bookingCta}
+              </ChromeButton>
+
               <div className={styles.channels}>
                 {whatsapp.url ? (
                   <a
@@ -225,6 +241,8 @@ export function MobileMenu({
                   <InstagramIcon size={18} />
                   <span>{instagramProfile.handleWithAt}</span>
                 </a>
+                {/* Where she works — the footer's own line, word for word. */}
+                <p className={styles.place}>{siteChromeContent.footerPlace}</p>
               </div>
             </motion.div>
           </div>

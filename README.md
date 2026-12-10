@@ -20,7 +20,8 @@ Motion · Zod.
 8. [Modulo di consulenza](#modulo-di-consulenza)
 9. [Asset reali mancanti](#asset-reali-mancanti)
 10. [Accessibilità e motion](#accessibilità-e-motion)
-11. [Deploy](#deploy)
+11. [Dati strutturati e URL canonici](#dati-strutturati-e-url-canonici)
+12. [Deploy](#deploy)
 
 ---
 
@@ -448,6 +449,45 @@ nel percorso indicato: nessuna modifica al codice.
 - Senza JavaScript la pagina è completamente leggibile e utilizzabile: i reveal
   vengono messi in scena solo quando il motore di animazione è realmente attivo, con
   un watchdog che li rimuove se non parte.
+
+---
+
+## Dati strutturati e URL canonici
+
+**Host canonico: `https://www.valentinetattoo.it`.** È l'host che serve il sito
+(`valentinetattoo.it` risponde con un redirect 308 verso `www`). Il valore sta in
+`siteUrl` (`src/config/site-config.ts`) e da lì escono canonical, Open Graph,
+sitemap, robots e gli `@id` del JSON-LD: se un giorno l'hosting servisse l'apex,
+si cambia solo quella riga.
+
+**Il grafo JSON-LD** è costruito in `src/lib/structured-data.ts` (entità comuni) e
+`src/lib/editorial.ts` (Journal e articoli). Ogni pagina ne contiene un solo blocco:
+
+| Pagina | Nodi |
+| --- | --- |
+| Home (emesso da `FaqSection`) | `WebSite`, `Person`, `Brand`, `WebPage`, `FAQPage` |
+| `/journal` | `WebSite`, `Person`, `Brand`, `CollectionPage` |
+| `/journal/<slug>` | `WebSite`, `Person`, `Brand`, `WebPage`, `Article`, `BreadcrumbList`, `FAQPage` |
+
+Modello delle entità — da rispettare in ogni modifica:
+
+- **Valentina Stucchi** è l'entità centrale (`Person`); "Valentine Tattoo" è il suo
+  `alternateName` e il suo `brand`. Non è un'`Organization`: non risulta una società
+  con quel nome.
+- **Crossbone Studio** compare solo come `workLocation` di Valentina, un `Place`.
+  Mai `worksFor`, `affiliation`, `LocalBusiness` o proprietario del brand: nessun
+  rapporto di lavoro, contratto o proprietà è documentato.
+- Niente indirizzo, telefono, orari o recensioni finché non vengono forniti e
+  verificati.
+- Gli `@id` (`/#website`, `/#valentina-stucchi`, `/#brand`) sono identificatori
+  stabili: non vanno rinominati.
+- La FAQ della home e quella degli articoli sono generate dagli stessi array che
+  la pagina mostra. Dal 7 maggio 2026 Google non mostra più i rich result FAQ, ma
+  il markup resta valido e utile a Bing e ai motori generativi.
+
+Per verificare dopo una modifica: [Schema Markup Validator](https://validator.schema.org/)
+e [Rich Results Test](https://search.google.com/test/rich-results) (sugli articoli
+devono risultare validi `Articoli` e `Breadcrumb`).
 
 ---
 

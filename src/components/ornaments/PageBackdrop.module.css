@@ -9,6 +9,12 @@
   overflow: hidden;
   pointer-events: none;
   user-select: none;
+  /* Never the page's scroll anchor. It comes first in the document and fills
+     every screen, so the browser would pick one of its layers to hold still
+     while the page above settles — and after a link from the Journal to a
+     section here (`/#booking`), it dragged the page several hundred pixels
+     off the section it had just been scrolled to. */
+  overflow-anchor: none;
   /* Confines the molten layer's colour-dodge to the backdrop. Without it the
      dodge would reach the page tone and vignette behind this element. */
   isolation: isolate;

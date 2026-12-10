@@ -147,18 +147,22 @@ export const consultationUpload = {
 
 /**
  * The canonical origin, written once and read by everything that needs an
- * absolute URL: `metadataBase`, the canonical link, the sitemap and robots.
+ * absolute URL: `metadataBase`, the canonical link, the sitemap, robots and the
+ * structured data identifiers.
  *
- * Apex, no `www`, no trailing slash. The choice matters beyond taste — Google
- * treats `valentinetattoo.it` and `www.valentinetattoo.it` as different sites,
- * so whichever one is not canonical has to redirect to this one at the DNS or
- * host level, or the two will split the same content between them.
+ * `www`, no trailing slash, because that is the host that serves the site: the
+ * apex `valentinetattoo.it` answers with a 308 redirect to
+ * `www.valentinetattoo.it`. Google treats the two as different URLs, so the
+ * canonical has to name the one that actually returns the page — a canonical,
+ * sitemap or `@id` pointing at the redirecting host contradicts the redirect.
+ * If the host configuration is ever flipped to serve the apex, this value
+ * flips with it.
  *
  * Hard-coded rather than read from the environment: there is one domain and it
  * is not a secret, and a sitemap that silently loses its origin on a
  * misconfigured deploy is worse than one that cannot.
  */
-export const siteUrl = "https://valentinetattoo.it";
+export const siteUrl = "https://www.valentinetattoo.it";
 
 /* -------------------------------------------------------------------------- */
 /* Analytics                                                                  */

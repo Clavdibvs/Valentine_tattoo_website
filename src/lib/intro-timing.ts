@@ -23,10 +23,15 @@ export type IntroConfig = {
  * Playback shape.
  *
  * The masters run 7 seconds and should be over in about 4. A cut would be
- * obvious, so the opening stretch is played fast and slows into real time:
+ * obvious, so the opening stretch is played fast and slows into real time —
+ * the rate falling linearly to 1x, then the last stretch exactly as filmed:
  *
- *   clip 0 → 5s   in 2 seconds, rate falling smoothly from 4x to 1x
- *   clip 5 → end  at 1x, so the last stretch plays exactly as filmed
+ *   desktop   clip 0 → 5s in 2 seconds (4x → 1x), then 2s at 1x
+ *   mobile    clip 0.6 → 3.0s in 1.7 seconds (1.8x → 1x), then 1.8s at 1x
+ *
+ * The two masters are different films — the mobile one was remade from the
+ * hand-drawn plate and is quicker to begin with — so each has its own ramp,
+ * stated with its reasons in `scripts/build-intro.mjs`.
  *
  * ## The ramp is not applied here any more
  *
@@ -58,11 +63,16 @@ export const INTRO_TIMING = {
    * same moment in both.
    *
    * THIS IS THE DIAL. Larger reveals the page earlier over the clip; smaller
-   * holds the clip longer before anything appears. 2.3 is the value that keeps
-   * the mobile cut exactly where it already was.
+   * holds the clip longer before anything appears. At 2.3 the mobile cut
+   * (3.5s) starts revealing 1.2 seconds in, as its strokes finish drawing.
    */
   cueBeforeEnd: 2.3,
-  /** Crossfade length, in seconds. Timed to *end* as the clip does. */
+  /**
+   * Crossfade length, in seconds. Timed to *end* as the clip does.
+   *
+   * The mobile cut keeps exactly this much real time after its ramp
+   * (`MOBILE_TAIL` in `build-intro.mjs`): change one, change the other.
+   */
   fade: 1.8,
   /**
    * Fallback clip length, for the case where metadata never loads. The real
@@ -144,3 +154,53 @@ export const markIntroDone = () => mark(DONE);
  */
 export const onIntroCue = (callback: () => void) => on(CUE, callback);
 export const onIntroDone = (callback: () => void) => on(DONE, callback);
+
+/* -------------------------------------------------------------------------- */
+/* Once per session                                                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The clip is an opening, and an opening happens once.
+ *
+ * It used to play on every arrival at the home page — including coming back
+ * from the Journal, where it put three seconds of film and a locked page
+ * between a reader and the place they had just left. It is now remembered for
+ * the length of the browsing session: a new tab or a new visit sees it again,
+ * a return within the same one goes straight to the page.
+ *
+ * `sessionStorage` rather than a cookie because nothing on the server needs to
+ * know, and rather than `localStorage` because "seen it last month" is not a
+ * reason to never show it again.
+ *
+ * Both functions swallow storage errors — private modes and locked-down
+ * browsers throw on access — and fall back to the old behaviour: the clip
+ * simply plays.
+ */
+export const INTRO_SEEN_KEY = "vt:intro-seen";
+
+/** `?intro` in the address plays the clip regardless — for reviewing it. */
+export const INTRO_REPLAY_PARAM = "intro";
+
+export function introSeen(): boolean {
+  try {
+    if (new URLSearchParams(window.location.search).has(INTRO_REPLAY_PARAM)) return false;
+    return window.sessionStorage.getItem(INTRO_SEEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function rememberIntro(): void {
+  try {
+    window.sessionStorage.setItem(INTRO_SEEN_KEY, "1");
+  } catch {
+    // Nothing to do: the clip will play again, which is the safe direction.
+  }
+}
+
+/**
+ * Id of the `<style>` the inline script in `page.tsx` adds on a return visit,
+ * hiding the overlay's server-rendered markup before the first paint. The
+ * overlay removes it once it has stood down.
+ */
+export const INTRO_SEEN_STYLE_ID = "vt-intro-seen";

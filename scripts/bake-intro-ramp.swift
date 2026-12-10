@@ -1,6 +1,23 @@
 // Bakes the opening clip's speed ramp into the file itself.
 //
-//   swift scripts/bake-intro-ramp.swift <in.mp4> <out.mp4> <startAt> [fps]
+//   swift scripts/bake-intro-ramp.swift <in.mp4> <out.mp4> [options]
+//
+//   --start <s>              clip second the cut opens on            (0)
+//   --end <s>                clip second it closes on                (the end)
+//   --fps <n>                output frame rate                       (60)
+//   --ramp <from>,<over>     rate falls from <from>x to 1x in <over> output
+//                            seconds, counted from --anchor          (4,2)
+//   --anchor <s>             clip second the ramp is counted from    (0)
+//   --rotate 180             turn the picture upside down
+//   --frame <w>,<h>          size the *whole artwork* has at the clip's own
+//                            scale, when the clip is a window cut out of it
+//                            (the clip's own size: it is the whole artwork)
+//   --mask <x0>,<y0>,<x1>,<y1>   rectangle to paint out, in the clip's own
+//                            pixels, as the file is seen before any rotation
+//   --feather <px>           softness of the mask's inner edges      (14)
+//
+// Every option has the value the first two masters were cut with, so a job
+// that passes none gets exactly the cut it always got.
 //
 // ## Why this exists
 //
@@ -21,62 +38,110 @@
 //
 // ## The ramp
 //
-// Canonically stated in `src/lib/intro-timing.ts`; restated here because this
-// is the only place that still applies it.
+// One shape, three numbers. The rate falls *linearly in output time* from r0
+// to 1 over D seconds — that is what reads as a ramp rather than a gear change
+// — and the clip then runs untouched. Counting output time τ from the anchor
+// a:
 //
-//   rate(v) = sqrt(16 - 3v)   for v < 5, then 1
+//   rate(τ) = r0 − (r0 − 1)·τ/D                    for τ ≤ D, then 1
+//   v(τ)    = a + r0·τ − (r0 − 1)·τ²/(2D)          clip position showing at τ
+//   τ(v)    = D·(r0 − sqrt(r0² − 2(r0 − 1)(v − a)/D)) / (r0 − 1)
 //
-// which is the linear fall from 4x to 1x over the clip's first five seconds,
-// expressed against clip position. Integrating it gives the output time of any
-// clip position:
-//
-//   t(v) = (8 - 2*sqrt(16 - 3v)) / 3
-//
-// so clip second 5 arrives at output second 2, and the rest runs untouched.
-// The ramp is applied as a chain of short constant-rate slices; at fifty of
-// them the steps are far below anything the eye resolves.
+// so the ramp covers D·(r0 + 1)/2 seconds of clip. The first masters use
+// r0 = 4, D = 2, a = 0: five seconds of clip in two, `v = 4τ − ¾τ²`. Which
+// numbers a given master gets, and why, is written beside it in
+// `build-intro.mjs`; this file only applies them.
 
 import AVFoundation
 import Foundation
 
+func fail(_ message: String, code: Int32 = 1) -> Never {
+    FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
+    exit(code)
+}
+
+// ---------------------------------------------------------------------------
+// Arguments
+// ---------------------------------------------------------------------------
+
 let args = CommandLine.arguments
-guard args.count >= 4 else {
-    FileHandle.standardError.write("usage: bake-intro-ramp <in> <out> <startAt> [fps]\n".data(using: .utf8)!)
-    exit(2)
+guard args.count >= 3 else {
+    fail("usage: bake-intro-ramp <in> <out> [--start s] [--end s] [--fps n] [--ramp from,over] [--anchor s] [--rotate 180] [--frame w,h] [--mask x0,y0,x1,y1] [--feather px]", code: 2)
 }
 let inputURL = URL(fileURLWithPath: args[1])
 let outputURL = URL(fileURLWithPath: args[2])
-let startAt = Double(args[3]) ?? 0
-let fps = args.count > 4 ? Int32(args[4]) ?? 60 : 60
 
-let RAMP_UNTIL = 5.0
-let SLICES = 50
+var options: [String: String] = [:]
+var index = 3
+while index < args.count {
+    let key = args[index]
+    guard key.hasPrefix("--"), index + 1 < args.count else { fail("unexpected argument: \(key)", code: 2) }
+    options[String(key.dropFirst(2))] = args[index + 1]
+    index += 2
+}
+
+func number(_ key: String, _ fallback: Double) -> Double {
+    guard let raw = options[key] else { return fallback }
+    guard let value = Double(raw) else { fail("--\(key) is not a number: \(raw)", code: 2) }
+    return value
+}
+
+func numbers(_ key: String, count: Int) -> [Double]? {
+    guard let raw = options[key] else { return nil }
+    let values = raw.split(separator: ",").compactMap { Double($0) }
+    guard values.count == count else { fail("--\(key) wants \(count) comma-separated numbers: \(raw)", code: 2) }
+    return values
+}
+
+let startAt = number("start", 0)
+let fps = Int32(number("fps", 60))
+let ramp = numbers("ramp", count: 2) ?? [4, 2]
+let RATE_FROM = ramp[0]
+let RAMP_OVER = ramp[1]
+let ANCHOR = number("anchor", 0)
+let rotate = number("rotate", 0)
+let feather = number("feather", 14)
+let maskRect = numbers("mask", count: 4)
+
+guard rotate == 0 || rotate == 180 else { fail("--rotate takes 0 or 180", code: 2) }
+guard RATE_FROM >= 1, RAMP_OVER > 0 else { fail("--ramp wants a rate of at least 1 and a positive length", code: 2) }
+guard startAt >= ANCHOR else { fail("--start cannot be earlier than --anchor", code: 2) }
+
 let TS: Int32 = 90_000
 
-/// Output time at which clip position `v` arrives.
+// ---------------------------------------------------------------------------
+// The ramp
+// ---------------------------------------------------------------------------
+
+/// Clip position at which the ramp hands over to real time.
+let RAMP_UNTIL = ANCHOR + RAMP_OVER * (RATE_FROM + 1) / 2
+
+/// Output time, counted from the anchor, at which clip position `v` arrives.
 func outputTime(_ v: Double) -> Double {
-    let clamped = min(v, RAMP_UNTIL)
-    let ramped = (8 - 2 * (16 - 3 * clamped).squareRoot()) / 3
-    return v <= RAMP_UNTIL ? ramped : ramped + (v - RAMP_UNTIL)
+    if v >= RAMP_UNTIL { return RAMP_OVER + (v - RAMP_UNTIL) }
+    if RATE_FROM == 1 { return v - ANCHOR }
+    let under = RATE_FROM * RATE_FROM - 2 * (RATE_FROM - 1) * (v - ANCHOR) / RAMP_OVER
+    return RAMP_OVER * (RATE_FROM - max(under, 0).squareRoot()) / (RATE_FROM - 1)
 }
 
 /// Its inverse: the clip position showing at output time `t`.
 func clipPosition(_ t: Double) -> Double {
-    let rampDuration = outputTime(RAMP_UNTIL)          // 2 seconds, by construction
-    if t >= rampDuration { return RAMP_UNTIL + (t - rampDuration) }
-    let root = (8 - 3 * t) / 2
-    return (16 - root * root) / 3
+    if t >= RAMP_OVER { return RAMP_UNTIL + (t - RAMP_OVER) }
+    return ANCHOR + RATE_FROM * t - (RATE_FROM - 1) * t * t / (2 * RAMP_OVER)
 }
+
+// ---------------------------------------------------------------------------
+// Source
+// ---------------------------------------------------------------------------
 
 let asset = AVURLAsset(url: inputURL)
-guard let source = asset.tracks(withMediaType: .video).first else {
-    FileHandle.standardError.write("no video track\n".data(using: .utf8)!)
-    exit(1)
-}
+guard let source = asset.tracks(withMediaType: .video).first else { fail("no video track") }
 let sourceDuration = CMTimeGetSeconds(asset.duration)
+let endAt = min(number("end", sourceDuration), sourceDuration)
+guard endAt > startAt else { fail("--end must come after --start", code: 2) }
 
-// The composition does the *spatial* work only — trim and scale. The temporal
-// warp is applied below, frame by frame.
+// The composition does the *spatial* work only — trim, scale, turn. The
+// temporal warp is applied below, frame by frame.
 //
 // It cannot be delegated to `scaleTimeRange`: AVFoundation passes a composition
 // whose instructions are passthrough straight through, ignoring the video
@@ -92,14 +157,14 @@ guard let track = composition.addMutableTrack(
 track.preferredTransform = source.preferredTransform
 try track.insertTimeRange(
     CMTimeRange(start: CMTime(seconds: startAt, preferredTimescale: TS),
-                end: CMTime(seconds: sourceDuration, preferredTimescale: TS)),
+                end: CMTime(seconds: endAt, preferredTimescale: TS)),
     of: source, at: .zero
 )
 
-let outputDuration = outputTime(sourceDuration) - outputTime(startAt)
+let outputDuration = outputTime(endAt) - outputTime(startAt)
 
-// Spatial only: the master is 4K, and the page never shows it larger than the
-// backdrop plate it resolves into.
+// Spatial only: the page never shows the clip larger than the backdrop plate it
+// resolves into.
 //
 // Exactly 1080x1920 rather than a scale that preserves the master's ratio —
 // that rounded to 1082x1920, and since the page stretches the video to fit
@@ -110,6 +175,18 @@ let sourceSize = CGSize(width: abs(oriented.width), height: abs(oriented.height)
 let portrait = sourceSize.height >= sourceSize.width
 let outSize = portrait ? CGSize(width: 1080, height: 1920) : CGSize(width: 1920, height: 1080)
 
+// The output canvas stands for the whole artwork, edge to edge: that is what
+// the page crops and lays over the hero plate. A master that *is* the whole
+// artwork is simply stretched onto it. One that is a window cut out of the
+// artwork — a generator that cover-fits its input and trims the overflow — has
+// to land on the part of the canvas it actually shows, or every stroke sits a
+// few pixels out from the plate, more the nearer the edge it is.
+let frame = numbers("frame", count: 2) ?? [Double(sourceSize.width), Double(sourceSize.height)]
+let scaleX = Double(outSize.width) / frame[0]
+let scaleY = Double(outSize.height) / frame[1]
+let offsetX = (Double(outSize.width) - Double(sourceSize.width) * scaleX) / 2
+let offsetY = (Double(outSize.height) - Double(sourceSize.height) * scaleY) / 2
+
 // The scale has to be stated as a layer transform. Setting `renderSize` alone
 // does not resize anything — it resizes the *canvas*, and the 4K frame is then
 // drawn into it at full size, so all that survives is one corner. On this
@@ -119,16 +196,21 @@ let videoComposition = AVMutableVideoComposition()
 videoComposition.renderSize = outSize
 videoComposition.frameDuration = CMTime(value: 1, timescale: 24)
 
+var placement = source.preferredTransform
+    .concatenating(CGAffineTransform(scaleX: scaleX, y: scaleY))
+    .concatenating(CGAffineTransform(translationX: offsetX, y: offsetY))
+if rotate == 180 {
+    // About the centre of the canvas: a half turn is the same in either
+    // handedness, so there is no axis convention to get wrong.
+    placement = placement
+        .concatenating(CGAffineTransform(scaleX: -1, y: -1))
+        .concatenating(CGAffineTransform(translationX: outSize.width, y: outSize.height))
+}
+
 let instruction = AVMutableVideoCompositionInstruction()
 instruction.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
 let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
-layer.setTransform(
-    source.preferredTransform.concatenating(CGAffineTransform(
-        scaleX: outSize.width / sourceSize.width,
-        y: outSize.height / sourceSize.height
-    )),
-    at: .zero
-)
+layer.setTransform(placement, at: .zero)
 instruction.layerInstructions = [layer]
 videoComposition.instructions = [instruction]
 
@@ -139,8 +221,113 @@ let readerOutput = AVAssetReaderVideoCompositionOutput(
                         kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
 )
 readerOutput.videoComposition = videoComposition
-readerOutput.alwaysCopiesSampleData = false
+// A masked frame is written into, so it has to be this script's own copy.
+readerOutput.alwaysCopiesSampleData = maskRect != nil
 reader.add(readerOutput)
+
+// ---------------------------------------------------------------------------
+// The mask
+// ---------------------------------------------------------------------------
+//
+// Paints a rectangle of the picture out to black — for something a generated
+// clip grew along the way that the artwork it resolves into does not have.
+//
+// The rectangle is given the way it is seen when the file is opened: in the
+// clip's own pixels, before any rotation. Each output pixel is traced back to
+// the clip position it shows and weighted by how far inside the rectangle that
+// is. A side that lies on the clip's own border has no edge to soften and is
+// carried out to the border of the canvas; the others fade over `feather`
+// pixels, *inwards*, so nothing outside the rectangle is ever touched and
+// nothing ends on a visible line.
+//
+// Applied to the decoded 4:2:0 frame itself rather than through a compositing
+// pass: black is black in any colour space, so the rest of the picture goes
+// through exactly as it did before there was a mask.
+
+func smooth(_ t: Double) -> Double {
+    let c = min(max(t, 0), 1)
+    return c * c * (3 - 2 * c)
+}
+
+/// How much of the mask applies at clip coordinate `p`, along one axis.
+func coverage(_ p: Double, from lo: Double, to hi: Double, extent: Double) -> Double {
+    var weight = 1.0
+    if lo > 0 { weight *= smooth((p - lo) / feather) }
+    if hi < extent { weight *= smooth((hi - p) / feather) }
+    return weight
+}
+
+/// How much of one output column or row the mask covers, 0...256, traced back
+/// through the placement to the clip coordinate it shows.
+func maskProfile(count: Int, offset: Double, scale: Double, from lo: Double, to hi: Double, extent: Double) -> [Int32] {
+    (0..<count).map { position in
+        let placed = rotate == 180 ? Double(count) - (Double(position) + 0.5) : Double(position) + 0.5
+        return Int32((coverage((placed - offset) / scale, from: lo, to: hi, extent: extent) * 256).rounded())
+    }
+}
+
+/// A pixel is painted out by the product of its column's cover and its row's.
+let maskColumns: [Int32] = maskRect.map {
+    maskProfile(count: Int(outSize.width), offset: offsetX, scale: scaleX,
+                from: $0[0], to: $0[2], extent: Double(sourceSize.width))
+} ?? []
+let maskRows: [Int32] = maskRect.map {
+    maskProfile(count: Int(outSize.height), offset: offsetY, scale: scaleY,
+                from: $0[1], to: $0[3], extent: Double(sourceSize.height))
+} ?? []
+
+/// Blacks the masked rectangle out of one decoded frame, in place.
+@Sendable func paintOut(_ sample: CMSampleBuffer) {
+    guard maskRect != nil, let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
+    CVPixelBufferLockBaseAddress(buffer, [])
+    defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+
+    // Luma: video range, so black is 16.
+    if let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0) {
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        let width = min(CVPixelBufferGetWidthOfPlane(buffer, 0), maskColumns.count)
+        let height = min(CVPixelBufferGetHeightOfPlane(buffer, 0), maskRows.count)
+        let pixels = base.assumingMemoryBound(to: UInt8.self)
+        for y in 0..<height where maskRows[y] > 0 {
+            let row = pixels + y * stride
+            for x in 0..<width where maskColumns[x] > 0 {
+                let keep = 256 - ((maskRows[y] * maskColumns[x]) >> 8)
+                let value = Int32(row[x]) - 16
+                row[x] = UInt8(clamping: 16 + ((value * keep) >> 8))
+            }
+        }
+    }
+
+    // Chroma: interleaved Cb/Cr at half resolution, neutral at 128.
+    if let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 1) {
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+        let width = min(CVPixelBufferGetWidthOfPlane(buffer, 1), maskColumns.count / 2)
+        let height = min(CVPixelBufferGetHeightOfPlane(buffer, 1), maskRows.count / 2)
+        let pixels = base.assumingMemoryBound(to: UInt8.self)
+        for y in 0..<height where maskRows[y * 2] > 0 {
+            let row = pixels + y * stride
+            for x in 0..<width where maskColumns[x * 2] > 0 {
+                let keep = 256 - ((maskRows[y * 2] * maskColumns[x * 2]) >> 8)
+                for channel in 0..<2 {
+                    let value = Int32(row[x * 2 + channel]) - 128
+                    row[x * 2 + channel] = UInt8(clamping: 128 + ((value * keep) >> 8))
+                }
+            }
+        }
+    }
+}
+
+/// The next decoded frame, already cleaned — each one exactly once, however
+/// many output slots it goes on to fill.
+func nextFrame() -> CMSampleBuffer? {
+    guard let sample = readerOutput.copyNextSampleBuffer() else { return nil }
+    paintOut(sample)
+    return sample
+}
+
+// ---------------------------------------------------------------------------
+// Writer
+// ---------------------------------------------------------------------------
 
 try? FileManager.default.removeItem(at: outputURL)
 guard let writer = try? AVAssetWriter(outputURL: outputURL, fileType: .mp4) else { exit(1) }
@@ -168,8 +355,7 @@ writer.add(writerInput)
 writer.shouldOptimizeForNetworkUse = true   // moov atom first: playback starts on the first bytes
 
 guard reader.startReading(), writer.startWriting() else {
-    FileHandle.standardError.write("could not start: \(reader.error?.localizedDescription ?? "")\n".data(using: .utf8)!)
-    exit(1)
+    fail("could not start: \(reader.error?.localizedDescription ?? "")")
 }
 writer.startSession(atSourceTime: .zero)
 
@@ -189,8 +375,8 @@ writer.startSession(atSourceTime: .zero)
  */
 let totalFrames = Int((outputDuration * Double(fps)).rounded())
 var written = 0
-var current: CMSampleBuffer? = readerOutput.copyNextSampleBuffer()
-var pending: CMSampleBuffer? = readerOutput.copyNextSampleBuffer()
+var current: CMSampleBuffer? = nextFrame()
+var pending: CMSampleBuffer? = nextFrame()
 
 let queue = DispatchQueue(label: "bake")
 let done = DispatchSemaphore(value: 0)
@@ -208,7 +394,7 @@ writerInput.requestMediaDataWhenReady(on: queue) {
         while let next = pending,
               CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next)) <= wanted {
             current = next
-            pending = readerOutput.copyNextSampleBuffer()
+            pending = nextFrame()
         }
 
         var timing = CMSampleTimingInfo(
@@ -228,8 +414,18 @@ writerInput.requestMediaDataWhenReady(on: queue) {
 done.wait()
 
 if writer.status != .completed {
-    FileHandle.standardError.write("write failed: \(writer.error?.localizedDescription ?? "unknown")\n".data(using: .utf8)!)
-    exit(1)
+    fail("write failed: \(writer.error?.localizedDescription ?? "unknown")")
+}
+
+// Moving the index to the front of the file (`shouldOptimizeForNetworkUse`) is
+// done through a scratch copy, `<out>.sb-…`, and current systems leave it
+// beside the result. In `public/` that would be two megabytes deployed for
+// nobody, so it is swept up here.
+let outputFolder = outputURL.deletingLastPathComponent()
+let scratchPrefix = outputURL.lastPathComponent + ".sb-"
+for name in (try? FileManager.default.contentsOfDirectory(atPath: outputFolder.path)) ?? []
+where name.hasPrefix(scratchPrefix) {
+    try? FileManager.default.removeItem(at: outputFolder.appendingPathComponent(name))
 }
 
 let outDuration = CMTimeGetSeconds(AVURLAsset(url: outputURL).duration)

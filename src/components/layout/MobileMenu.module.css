@@ -16,7 +16,11 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  /* Centred by the auto margins on its first and last block (below), not by
+     `justify-content: center`: when the list is taller than a short phone,
+     centring pushes its top out of reach above the scroll area, while auto
+     margins simply collapse and leave it scrollable from the first link. */
+  justify-content: flex-start;
   gap: var(--space-lg);
   height: 100%;
   min-height: 100svh;
@@ -73,6 +77,7 @@
 .nav {
   position: relative;
   z-index: 1;
+  margin-top: auto;
 }
 
 .list {
@@ -137,6 +142,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
+  margin-bottom: auto;
 }
 
 .divider {
@@ -147,7 +153,27 @@
 .channels {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-sm) var(--space-md);
+  align-items: center;
+  gap: var(--space-2xs) var(--space-md);
+}
+
+/* The footer's place line, set the way the footer sets it. Pushed to the far
+   end of the row, so the channels read first and the place closes the line. */
+.place {
+  margin: 0 0 0 auto;
+  font-family: var(--font-display), serif;
+  font-size: var(--fs-body);
+  font-style: italic;
+  color: var(--color-text-muted);
+}
+
+/* On a phone the two do not fit side by side. Left to wrap, the place would
+   hang alone at the right edge; it takes its own line under the channel. */
+@media (max-width: 479px) {
+  .place {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
 }
 
 .channel {
