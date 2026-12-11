@@ -56,12 +56,13 @@ const RATIO_TOLERANCE = 0.02;
 const PAGE_GAP = 28;
 
 /** A swipe turns the page once its throw would carry it this far (px, capped by the page). */
-const TURN_DISTANCE = 110;
+const TURN_DISTANCE = 100;
 /** How much of the release speed counts as travel, in seconds. */
-const TURN_THROW = 0.2;
-/** A pull down closes past this distance (px) or this speed (px/s). */
-const CLOSE_DISTANCE = 110;
-const CLOSE_VELOCITY = 620;
+const TURN_THROW = 0.22;
+/** A deliberate pull down closes past this distance (px), or a brisk downward flick past both thresholds. */
+const CLOSE_DISTANCE = 148;
+const CLOSE_FLICK_DISTANCE = 76;
+const CLOSE_VELOCITY = 760;
 
 /** A constraint far enough away to never be reached: the axis is free. */
 const FREE = 4000;
@@ -219,6 +220,8 @@ export function MediaLightbox({
   const pulseRef = useRef<StagePulse | null>(null);
   /** Avoids double-emitting when `onDragEnd` already fired the impulse for a page turn. */
   const dragPulsedRef = useRef(false);
+  /** Axis locked by Motion's `dragDirectionLock` for the active gesture, so horizontal swipes can never trigger pull-to-close. */
+  const lockedAxisRef = useRef<"x" | "y" | null>(null);
 
   const emitPulse = useCallback((px: number, py: number, dir: number, strength: number) => {
     nextPulseId += 1;
@@ -293,25 +296,58 @@ export function MediaLightbox({
 
   const latticePulse = useCallback(() => pulseRef.current, []);
 
+  const onDragStart = useCallback(() => {
+    lockedAxisRef.current = null;
+  }, []);
+
+  const onDirectionLock = useCallback((axis: "x" | "y") => {
+    lockedAxisRef.current = axis;
+  }, []);
+
   /**
    * A flick counts as much as a long drag: a short, fast swipe is how people
    * actually page through images on a phone, so the release speed is counted
    * as distance still to come.
+   *
+   * Pull-to-close is strictly gated on an unmistakably vertical downward drag
+   * (`lockedAxis === "y"`, real downward travel `y.get() > 0`, and steep
+   * downward angle), so curved one-handed horizontal swipes never accidentally
+   * dismiss the lightbox.
    */
   const onDragEnd = useCallback(
     (_event: unknown, info: PanInfo) => {
       const { offset, velocity, point } = info;
+      const axis = lockedAxisRef.current;
+      lockedAxisRef.current = null;
+      const pulledY = y.get();
 
-      if (Math.abs(offset.y) > Math.abs(offset.x)) {
-        if (offset.y > CLOSE_DISTANCE || velocity.y > CLOSE_VELOCITY) onClose();
-        else settle(y, velocity.y);
+      const verticalDismissIntent =
+        (axis === "y" || (axis === null && pulledY >= 24)) &&
+        pulledY > 24 &&
+        offset.y > Math.abs(offset.x) * 1.55;
+
+      if (verticalDismissIntent) {
+        const shouldClose =
+          pulledY > CLOSE_DISTANCE || (pulledY > CLOSE_FLICK_DISTANCE && velocity.y > CLOSE_VELOCITY);
+        if (shouldClose) {
+          onClose();
+        } else {
+          settle(y, velocity.y);
+          if (x.get() !== 0) settle(x, velocity.x);
+        }
         return;
       }
 
+      // If a curved horizontal thumb swipe briefly locked to Y without turning
+      // into a real downward pull, settle Y smoothly back and still evaluate X.
+      if (pulledY !== 0) settle(y, velocity.y);
+
       const page = stageRef.current?.clientWidth ?? window.innerWidth;
       const thrown = offset.x + velocity.x * TURN_THROW;
-      const needed = Math.min(TURN_DISTANCE, page * 0.3);
-      const turn = thrown < -needed ? 1 : thrown > needed ? -1 : 0;
+      const needed = Math.min(TURN_DISTANCE, page * 0.28);
+      const horizontalDominant =
+        axis === "x" || Math.abs(offset.x) > Math.abs(offset.y) * 1.15;
+      const turn = horizontalDominant ? (thrown < -needed ? 1 : thrown > needed ? -1 : 0) : 0;
       const target = index === null ? -1 : index + turn;
       const px = Math.min(Math.max((point.x - window.scrollX) / Math.max(window.innerWidth, 1), 0.1), 0.9);
       const py = Math.min(Math.max((point.y - window.scrollY) / Math.max(window.innerHeight, 1), 0.12), 0.88);
@@ -326,7 +362,7 @@ export function MediaLightbox({
         onIndexChange(target);
       } else {
         // Elastic rebound against the edge wakes a soft, restrained horizontal wave.
-        if (!reduce && (Math.abs(offset.x) > 48 || Math.abs(velocity.x) > 420)) {
+        if (horizontalDominant && !reduce && (Math.abs(offset.x) > 48 || Math.abs(velocity.x) > 420)) {
           const edgeStrength = Math.min(0.45, Math.max(0.28, Math.abs(offset.x) / 200));
           const edgeDir = -Math.sign(offset.x || velocity.x || 1);
           emitPulse(offset.x > 0 ? 0.14 : 0.86, py, edgeDir, edgeStrength);
@@ -337,14 +373,42 @@ export function MediaLightbox({
     [emitPulse, index, items.length, onClose, onIndexChange, reduce, settle, x, y],
   );
 
-  /** A tap beside the photograph closes, as a click on the backdrop does. */
+  /**
+   * A click beside the photograph closes on pointer devices. On touch screens,
+   * tapping slightly outside the image box while attempting a horizontal swipe
+   * must never accidentally dismiss the lightbox — touch users close via the
+   * explicit close control or a deliberate downward pull.
+   */
   const onTap = useCallback(
     (event: MouseEvent | TouchEvent | PointerEvent) => {
+      if (
+        (typeof TouchEvent !== "undefined" && event instanceof TouchEvent) ||
+        ("pointerType" in event && event.pointerType !== "mouse")
+      ) {
+        return;
+      }
       const target = event.target as Element | null;
       if (!target?.closest("[data-lightbox-photo]")) onClose();
     },
     [onClose],
   );
+
+  // Suppress mobile browser left/right bezel back-swipe navigation when swiping
+  // horizontally across gallery photographs inside the lightbox stage.
+  useEffect(() => {
+    if (!open || items.length <= 1) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    const onTouchStart = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      if (!touch) return;
+      if (touch.clientX < 28 || touch.clientX > window.innerWidth - 28) {
+        event.preventDefault();
+      }
+    };
+    stage.addEventListener("touchstart", onTouchStart, { passive: false });
+    return () => stage.removeEventListener("touchstart", onTouchStart);
+  }, [open, items.length]);
 
   /* -------------------------------------------------------------------- */
   /* Escape, arrows, focus trap                                            */
@@ -548,6 +612,8 @@ export function MediaLightbox({
                   dragConstraints={{ left: hasNext ? -FREE : 0, right: hasPrev ? FREE : 0, top: 0, bottom: FREE }}
                   dragElastic={{ left: 0.16, right: 0.16, top: 0.08, bottom: 0.16 }}
                   dragMomentum={false}
+                  onDragStart={onDragStart}
+                  onDirectionLock={onDirectionLock}
                   onDragEnd={onDragEnd}
                   onTap={onTap}
                   data-multiple={multiple ? "" : undefined}

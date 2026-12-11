@@ -191,7 +191,7 @@
     animation:
       blade-arrive 3.2s cubic-bezier(0.22, 0.61, 0.36, 1) both,
       blade-breathe 13s ease-in-out 3.2s infinite alternate;
-    will-change: translate;
+    will-change: translate, transform;
   }
 }
 

@@ -122,11 +122,17 @@
   display: flex;
   gap: clamp(10px, 1.1vw, 16px);
   overflow-x: auto;
+  /* Explicitly hide Y overflow: `overflow-x: auto` otherwise computes
+     `overflow-y: auto`, letting 3D-rotated 9:16 cards create a few pixels of
+     vertical overflow that traps page scrolling on mobile browsers. */
+  overflow-y: hidden;
+  /* Contain horizontal overscroll only; keep vertical scroll chaining freely to the page. */
   overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
   scroll-snap-type: x mandatory;
   /* The native scrollbar is replaced by the scrubber below. */
   scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
 }
 
 .rail .scroller::-webkit-scrollbar {
@@ -183,9 +189,9 @@
   .rail .scroller {
     margin-inline: calc(-1 * var(--gutter));
     padding-inline: calc((100vw - var(--card-w)) / 2);
-    /* Room for the corners that close on the card in the middle: a scrolling
-       box clips on both axes, whatever its overflow says about the other. */
-    padding-block: 14px;
+    /* Generous vertical padding keeps the 3D coverflow projection and arrival
+       corners safely inside the box under `overflow-y: hidden`. */
+    padding-block: 18px;
   }
 
   .rail .item {
@@ -452,6 +458,7 @@
   place-items: center;
   width: 44px;
   height: 44px;
+  touch-action: manipulation;
   color: var(--color-text);
   background: rgba(10, 10, 11, 0.8);
   border: 1px solid var(--color-line);

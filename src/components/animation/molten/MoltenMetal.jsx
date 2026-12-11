@@ -34,6 +34,9 @@ uniform float uColorMode;
 uniform float uGrain;
 uniform float uGrainIntensity;
 uniform float uOpacity;
+uniform float uScrollDrift;
+uniform float uScrollBoost;
+uniform float uScrollGlow;
 uniform vec2 uMouse;
 uniform float uMouseStrength;
 uniform bool uEnableMouse;
@@ -49,6 +52,7 @@ float hash(vec2 p) {
 void main() {
   float time = iTime * uSpeed;
   vec2 p = uScale * ((gl_FragCoord.xy - 0.5 * iResolution.xy) / iResolution.y) - 0.5;
+  p.y -= uScrollDrift;
 
   vec2 drift = vec2(0.0);
   if (uEnableMouse) {
@@ -64,7 +68,7 @@ void main() {
 
   float cosRot = cos(rot);
   mat2 warp = mat2(cos(rot - sin(time / 5.0)), sin(rot), -sin(cosRot - time), cosRot) * uFold;
-  float glowCore = uGlow * uCoreSize;
+  float glowCore = uGlow * (1.0 + uScrollBoost * uScrollGlow) * uCoreSize;
 
   for (float n = 0.0; n < 8.0; n++) {
     if (n >= uDetail) break;
@@ -124,6 +128,10 @@ const MoltenMetal = ({
   // How much faster the field flows while the page is being scrolled, at most:
   // 2 means up to three times its resting speed. 0 leaves it alone.
   scrollBoost = 0,
+  // Vertical filament drift speed in shader space following signed scroll direction (mobile scroll feel).
+  scrollDrift = 0,
+  // Temporary filament glow lift (fraction, e.g. 0.25 = +25%) while actively scrolling.
+  scrollGlow = 0,
   className = ''
 }) => {
   const containerRef = useRef(null);
@@ -131,10 +139,10 @@ const MoltenMetal = ({
   // builds a new canvas, because nothing made on the old context survives it.
   const [generation, setGeneration] = useState(0);
   // Read by the frame loop, so changing it never rebuilds the canvas.
-  const live = useRef({ scrollBoost });
+  const live = useRef({ scrollBoost, scrollDrift, scrollGlow });
   useEffect(() => {
-    live.current = { scrollBoost };
-  }, [scrollBoost]);
+    live.current = { scrollBoost, scrollDrift, scrollGlow };
+  }, [scrollBoost, scrollDrift, scrollGlow]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -185,6 +193,9 @@ const MoltenMetal = ({
         uGrain: { value: 1 },
         uGrainIntensity: { value: 0.05 },
         uOpacity: { value: 1.0 },
+        uScrollDrift: { value: 0 },
+        uScrollBoost: { value: 0 },
+        uScrollGlow: { value: 0 },
         uMouse: { value: new Float32Array([0.5, 0.5]) },
         uMouseStrength: { value: 0.3 },
         uEnableMouse: { value: true },
@@ -244,6 +255,9 @@ const MoltenMetal = ({
     let last = 0;
     let boost = 0;
     let push = 0;
+    let signedBoost = 0;
+    let signedPush = 0;
+    let driftOffset = 0;
     let lastScroll = window.scrollY;
     let lastScrollAt = performance.now();
 
@@ -251,10 +265,13 @@ const MoltenMetal = ({
       const now = performance.now();
       const y = window.scrollY;
       // Pixels per millisecond: a brisk flick of a phone is around 2 to 4.
-      const speed = Math.abs(y - lastScroll) / Math.max(8, now - lastScrollAt);
+      const dy = y - lastScroll;
+      const dtMs = Math.max(8, now - lastScrollAt);
+      const signed = dy / dtMs;
       lastScroll = y;
       lastScrollAt = now;
-      push = Math.min(1, speed / 2.5);
+      push = Math.min(1, Math.abs(signed) / 2.5);
+      signedPush = Math.max(-1, Math.min(1, signed / 2.5));
     };
 
     const loop = t => {
@@ -264,10 +281,20 @@ const MoltenMetal = ({
 
       // The push from scrolling fades if no scroll event renews it; the rate
       // follows it quickly on the way up and lets go slowly.
-      if (t - lastScrollAt > 90) push = 0;
+      if (t - lastScrollAt > 90) {
+        push = 0;
+        signedPush = 0;
+      }
       boost += (push - boost) * (1 - Math.exp(-dt / (push > boost ? 0.1 : 0.55)));
+      signedBoost +=
+        (signedPush - signedBoost) *
+        (1 - Math.exp(-dt / (Math.abs(signedPush) > Math.abs(signedBoost) ? 0.09 : 0.5)));
       clock += dt * (1 + live.current.scrollBoost * boost);
+      driftOffset += dt * signedBoost * live.current.scrollDrift;
       program.uniforms.iTime.value = clock;
+      program.uniforms.uScrollDrift.value = driftOffset;
+      program.uniforms.uScrollBoost.value = boost;
+      program.uniforms.uScrollGlow.value = live.current.scrollGlow;
 
       currentMouse[0] += 0.05 * (targetMouse[0] - currentMouse[0]);
       currentMouse[1] += 0.05 * (targetMouse[1] - currentMouse[1]);

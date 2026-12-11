@@ -787,7 +787,14 @@ export function InstagramFeed({
   /* fight every position between two cards — and back on once it has        */
   /* settled on one, where there is nothing left for snapping to correct.    */
   /* ---------------------------------------------------------------------- */
-  const scrub = useRef({ active: false });
+  const scrub = useRef({
+    pending: false,
+    active: false,
+    pointerId: -1,
+    startX: 0,
+    startY: 0,
+    moved: false,
+  });
 
   const scrubTo = (clientX: number) => {
     const el = scrollerRef.current;
@@ -799,24 +806,81 @@ export function InstagramFeed({
     el.scrollLeft = at * el.scrollWidth - el.clientWidth / 2;
   };
 
-  const onScrubDown = (event: React.PointerEvent<HTMLDivElement>) => {
+  const beginScrub = (target: HTMLDivElement, pointerId: number, clientX: number) => {
     const el = scrollerRef.current;
-    if (!el || event.button !== 0) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (!el) return;
+    try {
+      target.setPointerCapture(pointerId);
+    } catch {}
     gsap.killTweensOf(el, "scrollLeft");
     el.style.scrollSnapType = "none";
     scrub.current.active = true;
-    scrubTo(event.clientX);
+    scrub.current.pending = false;
+    scrubTo(clientX);
+  };
+
+  const onScrubDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    const el = scrollerRef.current;
+    if (!el || event.button !== 0) return;
+    if (event.pointerType === "touch") {
+      // Do not capture touch on down: let vertical page scrolling pass through
+      // freely if the visitor's thumb moves downward across the 44px scrubber row.
+      scrub.current = {
+        pending: true,
+        active: false,
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+      };
+      return;
+    }
+    scrub.current = {
+      pending: false,
+      active: false,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+    };
+    beginScrub(event.currentTarget, event.pointerId, event.clientX);
   };
 
   const onScrubMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (scrub.current.active) scrubTo(event.clientX);
+    const state = scrub.current;
+    if (state.active) {
+      scrubTo(event.clientX);
+      return;
+    }
+    if (!state.pending || event.pointerId !== state.pointerId) return;
+    const dx = event.clientX - state.startX;
+    const dy = event.clientY - state.startY;
+    if (Math.abs(dy) > 7 && Math.abs(dy) >= Math.abs(dx)) {
+      // Vertical scroll intent: release immediately so the page scrolls naturally.
+      state.pending = false;
+      return;
+    }
+    if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+      state.moved = true;
+      beginScrub(event.currentTarget, event.pointerId, event.clientX);
+    }
   };
 
-  const onScrubEnd = () => {
+  const onScrubEnd = (event: React.PointerEvent<HTMLDivElement>) => {
     const el = scrollerRef.current;
-    if (!scrub.current.active || !el) return;
-    scrub.current.active = false;
+    const state = scrub.current;
+    if (state.pending && !state.active && event.type === "pointerup" && el) {
+      // Clean tap on the scrubber jumps to that card without blocking vertical scrolls.
+      state.pending = false;
+      gsap.killTweensOf(el, "scrollLeft");
+      el.style.scrollSnapType = "none";
+      scrubTo(event.clientX);
+      state.active = true;
+    } else {
+      state.pending = false;
+    }
+    if (!state.active || !el) return;
+    state.active = false;
     const step = stepOf(el);
     const max = el.scrollWidth - el.clientWidth;
     const target = gsap.utils.clamp(0, max, Math.round(el.scrollLeft / step) * step);

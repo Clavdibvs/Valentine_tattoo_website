@@ -244,6 +244,79 @@ export function ScrollAnimations({ waitForIntro = false }: { waitForIntro?: bool
       });
 
       /* ------------------------------------------------------------------ */
+      /* Mobile sigil ornaments: micro-rotation & ember bloom across screen  */
+      /*                                                                     */
+      /* Pure compositor transforms + halo opacity/scale (zero per-frame     */
+      /* filter repaints). As each chapter divider or arc travels across a   */
+      /* phone's screen, its chrome star turns subtly like cut metal, its    */
+      /* flanking diamonds breathe outward, and a pinpoint platinum-lilac    */
+      /* halo blooms right as the chapter crosses the middle of the screen.  */
+      /* ------------------------------------------------------------------ */
+      ctx.add("(max-width: 1023px)", () => {
+        queryAll<HTMLElement>("[data-scroll-divider]").forEach((divider) => {
+          const star = divider.querySelector<HTMLElement>('[data-scroll-sigil="divider"]');
+          const halo = divider.querySelector<HTMLElement>("[data-scroll-sigil-halo]");
+          const left = divider.querySelector<HTMLElement>('[data-scroll-satellite="left"]');
+          const right = divider.querySelector<HTMLElement>('[data-scroll-satellite="right"]');
+          if (!star && !halo) return;
+
+          const tl = gsap.timeline({
+            scrollTrigger: {
+              trigger: divider,
+              start: "top 95%",
+              end: "bottom 5%",
+              scrub: 0.55,
+            },
+          });
+
+          if (star) {
+            tl.fromTo(star, { rotation: -24 }, { rotation: 24, ease: "none", duration: 1 }, 0);
+          }
+          if (left) {
+            tl.fromTo(left, { x: 3, rotation: -35, opacity: 0.55 }, { x: -2, rotation: 0, opacity: 1, duration: 0.5, ease: "sine.inOut" }, 0).to(
+              left,
+              { x: 3, rotation: 35, opacity: 0.55, duration: 0.5, ease: "sine.inOut" },
+              0.5,
+            );
+          }
+          if (right) {
+            tl.fromTo(right, { x: -3, rotation: 35, opacity: 0.55 }, { x: 2, rotation: 0, opacity: 1, duration: 0.5, ease: "sine.inOut" }, 0).to(
+              right,
+              { x: -3, rotation: -35, opacity: 0.55, duration: 0.5, ease: "sine.inOut" },
+              0.5,
+            );
+          }
+          if (halo) {
+            tl.fromTo(halo, { opacity: 0, scale: 0.65 }, { opacity: 0.82, scale: 1.12, duration: 0.5, ease: "sine.out" }, 0).to(
+              halo,
+              { opacity: 0, scale: 0.65, duration: 0.5, ease: "sine.in" },
+              0.5,
+            );
+          }
+        });
+
+        queryAll<SVGGElement>('[data-scroll-sigil="arc"]').forEach((sigil) => {
+          const arc = sigil.closest("svg");
+          if (!arc) return;
+          gsap.fromTo(
+            sigil,
+            { rotation: -22, svgOrigin: "310 15" },
+            {
+              rotation: 22,
+              svgOrigin: "310 15",
+              ease: "none",
+              scrollTrigger: {
+                trigger: arc,
+                start: "top 95%",
+                end: "bottom 5%",
+                scrub: 0.55,
+              },
+            },
+          );
+        });
+      });
+
+      /* ------------------------------------------------------------------ */
       /* Backdrop parallax — unchanged: the plates' arrangement is the art.  */
       /*                                                                     */
       /* The ornamental strip drifts slower than the page, which is what      */

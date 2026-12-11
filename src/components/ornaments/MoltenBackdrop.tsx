@@ -117,13 +117,13 @@ const MOLTEN = {
   mouseInteraction: false,
   mouseStrength: 0,
   opacity: 1,
-  /*
-   * What it does answer: the field flows faster while the page is being
-   * scrolled and eases back when it stops. 1.8 is up to 2.8 times its resting
-   * speed on a hard flick; 0 switches it off. At rest it changes nothing — not
-   * a pixel, not the pace.
-   */
   scrollBoost: 1.8,
+} as const;
+
+/** Extra directional drift and filament glow on phones while scrolling. */
+const MOLTEN_MOBILE_SCROLL = {
+  drift: 0.52,
+  glow: 0.28,
 } as const;
 
 /**
@@ -318,15 +318,26 @@ export function MoltenBackdrop({
   const layerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const bladeRef = useRef<HTMLDivElement>(null);
+  const beamRef = useRef<HTMLSpanElement>(null);
   const ringsRef = useRef<HTMLDivElement>(null);
+  const [mobile, setMobile] = useState(false);
 
   // Scheduled rather than set inline, here and below: `onIntroDone` calls back
   // synchronously when the intro is already over, and a `setState` reached from
   // inside an effect on the same tick cascades renders.
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const id = window.setTimeout(() => setAllowed(true), 0);
-    return () => window.clearTimeout(id);
+    const narrow = window.matchMedia("(max-width: 1023px)");
+    const syncNarrow = () => setMobile(narrow.matches);
+    const id = window.setTimeout(() => {
+      setAllowed(true);
+      syncNarrow();
+    }, 0);
+    narrow.addEventListener("change", syncNarrow);
+    return () => {
+      window.clearTimeout(id);
+      narrow.removeEventListener("change", syncNarrow);
+    };
   }, []);
 
   useEffect(() => {
@@ -422,6 +433,76 @@ export function MoltenBackdrop({
   }, [mounted]);
 
   /*
+   * Kinetic scroll inertia on the mobile blade of light.
+   *
+   * The blade already breathes slowly via CSS `translate` and `rotate`; this
+   * layers a damped `transform` offset on top ONLY while the visitor is
+   * scrolling on a phone, then stops its rAF loop completely at rest.
+   * Scrolling down tilts the band a touch steeper and sweeps it slightly
+   * counter to the rising chrome so the violet -> silver -> pink dispersion
+   * glides more vividly across the ornaments, then settles back to identity.
+   */
+  useEffect(() => {
+    if (!mounted || !blade || !mobile) return;
+    const beam = beamRef.current;
+    if (!beam) return;
+
+    let raf = 0;
+    let lastY = window.scrollY;
+    let lastEventAt = performance.now();
+    let lastFrameAt = 0;
+    let push = 0;
+    let signed = 0;
+    let energy = 0;
+
+    const tick = (now: number) => {
+      raf = 0;
+      const dt = lastFrameAt ? Math.min(0.05, (now - lastFrameAt) * 0.001) : 0.016;
+      lastFrameAt = now;
+
+      if (now - lastEventAt > 95) push = 0;
+      const attack = Math.abs(push) > Math.abs(signed) ? 0.08 : 0.42;
+      signed += (push - signed) * (1 - Math.exp(-dt / attack));
+      const targetEnergy = Math.abs(push);
+      energy += (targetEnergy - energy) * (1 - Math.exp(-dt / (targetEnergy > energy ? 0.09 : 0.48)));
+
+      if (Math.abs(signed) < 0.002 && energy < 0.002 && push === 0) {
+        signed = 0;
+        energy = 0;
+        beam.style.removeProperty("transform");
+        return;
+      }
+
+      const shiftY = signed * 46;
+      const tiltDeg = signed * 4.2;
+      const scaleY = 1 + energy * 0.2;
+      beam.style.transform = `translate3d(0, ${shiftY.toFixed(1)}px, 0) rotate(${tiltDeg.toFixed(2)}deg) scaleY(${scaleY.toFixed(3)})`;
+      raf = requestAnimationFrame(tick);
+    };
+
+    const onScroll = () => {
+      const now = performance.now();
+      const y = window.scrollY;
+      const dy = y - lastY;
+      const dtMs = Math.max(8, now - lastEventAt);
+      lastY = y;
+      lastEventAt = now;
+      push = Math.max(-1, Math.min(1, dy / dtMs / 2.4));
+      if (!raf) {
+        lastFrameAt = 0;
+        raf = requestAnimationFrame(tick);
+      }
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
+      beam.style.removeProperty("transform");
+    };
+  }, [mounted, blade, mobile]);
+
+  /*
    * A tap sends a ring out from the finger.
    *
    * A tap, not the start of a scroll: only a press that ends quickly where it
@@ -502,7 +583,11 @@ export function MoltenBackdrop({
       >
         {mounted ? (
           <div ref={viewportRef} className={styles.viewport}>
-            <MoltenMetal {...MOLTEN} />
+            <MoltenMetal
+              {...MOLTEN}
+              scrollDrift={mobile ? MOLTEN_MOBILE_SCROLL.drift : 0}
+              scrollGlow={mobile ? MOLTEN_MOBILE_SCROLL.glow : 0}
+            />
           </div>
         ) : null}
 
@@ -522,7 +607,7 @@ export function MoltenBackdrop({
           aria-hidden="true"
           data-decor=""
         >
-          <span className={styles.beam} />
+          <span ref={beamRef} className={styles.beam} />
         </div>
       ) : null}
 
