@@ -319,6 +319,11 @@ export function ScrollAnimations({ waitForIntro = false }: { waitForIntro?: bool
        * a transform, so following the pointer never repaints the wordmark.
        */
       const glintState = { at: -0.6, o: 0 };
+      /**
+       * Once the live light is running (`ChromeLight` marks the heading) the
+       * glint stands down: its landing pass still plays, nothing after it.
+       */
+      const liveLight = () => lettering?.hasAttribute("data-chrome-live") ?? false;
       const writeGlint = () => {
         if (!glint || !glintBar) return;
         glintBar.style.transform = `translate3d(${(((glintState.at - 1.4) / 2.8) * 100).toFixed(2)}%, 0, 0)`;
@@ -346,7 +351,12 @@ export function ScrollAnimations({ waitForIntro = false }: { waitForIntro?: bool
       /** Called once the opening sequence starts. */
       function heroLight() {
         if (!glint) return;
-        glintPass(1.35);
+        // The landing pass is the glint's own; the live light waits for it.
+        glintPass(1.35).eventCallback("onComplete", () => {
+          glintState.o = 0;
+          writeGlint();
+          lettering?.setAttribute("data-glint-landed", "");
+        });
       }
 
       // Pointer: the reflection follows the eye across the lettering, and the
@@ -365,7 +375,7 @@ export function ScrollAnimations({ waitForIntro = false }: { waitForIntro?: bool
           // The bright band sits under the pointer, wherever it crosses.
           const box = lettering.getBoundingClientRect();
           toAt(gsap.utils.clamp(-0.4, 1.4, (event.clientX - box.left) / box.width));
-          toO(0.65);
+          toO(liveLight() ? 0 : 0.65);
           tiltY((nx - 0.5) * 9);
           tiltX(-(ny - 0.5) * 7);
         };
@@ -387,7 +397,24 @@ export function ScrollAnimations({ waitForIntro = false }: { waitForIntro?: bool
       // on screen.
       ctx.add("(max-width: 1023px), (pointer: coarse)", () => {
         if (!hero || !glint) return;
-        const loop = gsap.timeline({ repeat: -1, repeatDelay: 4.5, delay: 6, paused: true });
+        const loop = gsap.timeline({
+          repeat: -1,
+          repeatDelay: 4.5,
+          delay: 6,
+          paused: true,
+        });
+        // Checked as each pass is about to begin, never during one: a pass
+        // that has begun is allowed to finish.
+        loop.call(
+          () => {
+            if (!liveLight()) return;
+            loop.pause();
+            glintState.o = 0;
+            writeGlint();
+          },
+          [],
+          0,
+        );
         loop.fromTo(
           glintState,
           { at: -0.6, o: 1 },
@@ -398,7 +425,7 @@ export function ScrollAnimations({ waitForIntro = false }: { waitForIntro?: bool
           trigger: hero,
           start: "top bottom",
           end: "bottom top",
-          onToggle: (self) => (self.isActive ? loop.play() : loop.pause()),
+          onToggle: (self) => (self.isActive && !liveLight() ? loop.play() : loop.pause()),
         });
       });
 

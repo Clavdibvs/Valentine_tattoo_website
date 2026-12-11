@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Renderer, Program, Mesh, Triangle } from 'ogl';
 import './MoltenMetal.css';
 
@@ -121,21 +121,41 @@ const MoltenMetal = ({
   mouseInteraction = true,
   mouseStrength = 0.3,
   opacity = 1.0,
+  // How much faster the field flows while the page is being scrolled, at most:
+  // 2 means up to three times its resting speed. 0 leaves it alone.
+  scrollBoost = 0,
   className = ''
 }) => {
   const containerRef = useRef(null);
+  // Bumped when a lost context comes back: the effect below runs again and
+  // builds a new canvas, because nothing made on the old context survives it.
+  const [generation, setGeneration] = useState(0);
+  // Read by the frame loop, so changing it never rebuilds the canvas.
+  const live = useRef({ scrollBoost });
+  useEffect(() => {
+    live.current = { scrollBoost };
+  }, [scrollBoost]);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    const renderer = new Renderer({
-      webgl: 2,
-      alpha: true,
-      premultipliedAlpha: true,
-      antialias: false,
-      dpr: Math.min(window.devicePixelRatio || 1, 2)
-    });
+    // No WebGL2, or no context to be had right now: the page keeps its painted
+    // backdrop and simply has no light moving through it.
+    let renderer;
+    try {
+      renderer = new Renderer({
+        webgl: 2,
+        alpha: true,
+        premultipliedAlpha: true,
+        antialias: false,
+        dpr: Math.min(window.devicePixelRatio || 1, 2)
+      });
+    } catch {
+      return;
+    }
+    // The shaders are GLSL ES 3.00: a WebGL1 context could not compile them.
+    if (!renderer.gl || !renderer.isWebgl2) return;
 
     const gl = renderer.gl;
     gl.clearColor(0, 0, 0, 0);
@@ -210,10 +230,45 @@ const MoltenMetal = ({
     let raf = 0;
     let isVisible = true;
     let isPageVisible = !document.hidden;
-    const t0 = performance.now();
+    let hasContext = true;
+
+    /*
+     * The field's clock.
+     *
+     * It used to be the wall clock. It is now advanced a frame at a time, so
+     * it can run fast for a moment without the field jumping: scrolling adds
+     * to its rate, and the rate falls back on its own. At rest the rate is
+     * exactly 1 and the field is, frame for frame, what it always was.
+     */
+    let clock = 0;
+    let last = 0;
+    let boost = 0;
+    let push = 0;
+    let lastScroll = window.scrollY;
+    let lastScrollAt = performance.now();
+
+    const onScroll = () => {
+      const now = performance.now();
+      const y = window.scrollY;
+      // Pixels per millisecond: a brisk flick of a phone is around 2 to 4.
+      const speed = Math.abs(y - lastScroll) / Math.max(8, now - lastScrollAt);
+      lastScroll = y;
+      lastScrollAt = now;
+      push = Math.min(1, speed / 2.5);
+    };
 
     const loop = t => {
-      program.uniforms.iTime.value = (t - t0) * 0.001;
+      // A frame after a pause counts as one frame, not as the whole pause.
+      const dt = last ? Math.min(0.05, (t - last) * 0.001) : 0;
+      last = t;
+
+      // The push from scrolling fades if no scroll event renews it; the rate
+      // follows it quickly on the way up and lets go slowly.
+      if (t - lastScrollAt > 90) push = 0;
+      boost += (push - boost) * (1 - Math.exp(-dt / (push > boost ? 0.1 : 0.55)));
+      clock += dt * (1 + live.current.scrollBoost * boost);
+      program.uniforms.iTime.value = clock;
+
       currentMouse[0] += 0.05 * (targetMouse[0] - currentMouse[0]);
       currentMouse[1] += 0.05 * (targetMouse[1] - currentMouse[1]);
       program.uniforms.uMouse.value[0] = currentMouse[0];
@@ -223,7 +278,10 @@ const MoltenMetal = ({
     };
 
     const tryStart = () => {
-      if (isVisible && isPageVisible && raf === 0) raf = requestAnimationFrame(loop);
+      if (isVisible && isPageVisible && hasContext && raf === 0) {
+        last = 0;
+        raf = requestAnimationFrame(loop);
+      }
     };
     const tryStop = () => {
       if (raf !== 0) {
@@ -231,6 +289,23 @@ const MoltenMetal = ({
         raf = 0;
       }
     };
+
+    /*
+     * A phone takes the context away when it needs the memory — after a long
+     * time in the background, or with another heavy page open. `preventDefault`
+     * is what asks for it back; without it the canvas stays blank for good.
+     * When it returns, everything is rebuilt from scratch on a new canvas.
+     */
+    const onContextLost = e => {
+      e.preventDefault();
+      hasContext = false;
+      tryStop();
+    };
+    const onContextRestored = () => setGeneration(n => n + 1);
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
+
+    window.addEventListener('scroll', onScroll, { passive: true });
 
     const io = new IntersectionObserver(
       ([entry]) => {
@@ -256,13 +331,16 @@ const MoltenMetal = ({
       document.removeEventListener('visibilitychange', onVisibility);
       canvas.removeEventListener('mousemove', handleMouseMove);
       canvas.removeEventListener('mouseleave', handleMouseLeave);
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      window.removeEventListener('scroll', onScroll);
       ctxMap.delete(container);
       try {
         container.removeChild(canvas);
       } catch {}
       gl.getExtension('WEBGL_lose_context')?.loseContext();
     };
-  }, []);
+  }, [generation]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -302,6 +380,7 @@ const MoltenMetal = ({
     uc3[1] = c3[1];
     uc3[2] = c3[2];
   }, [
+    generation,
     color1,
     color2,
     color3,

@@ -3,6 +3,9 @@
   inset: 0;
   z-index: var(--z-lightbox);
   display: grid;
+  /* The neighbouring photographs wait off both edges of the stage. */
+  overflow: clip;
+  overscroll-behavior: contain;
 }
 
 .backdrop {
@@ -21,44 +24,87 @@
  * off the bottom. `dvh` tracks the toolbar but reflows the image while the
  * visitor scrolls. `svh` is the smallest the viewport ever gets: everything
  * fits at every moment, and nothing moves.
+ *
+ * On a phone the stage runs nearly edge to edge — a story is a full-screen
+ * format and every pixel of width given away to a margin is taken off the
+ * photograph twice over. The bar and the footer keep the page's gutter.
  */
 .panel {
+  --stage-inset: var(--space-2xs);
+
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--space-sm);
+  gap: var(--space-xs);
   width: 100%;
   height: 100svh;
-  /* Clears the close button at the top and breathes at the bottom. */
-  padding: calc(46px + var(--space-sm)) var(--gutter) var(--space-md);
+  padding-block: max(var(--space-2xs), env(safe-area-inset-top))
+    max(var(--space-sm), env(safe-area-inset-bottom));
   pointer-events: none;
+}
+
+@media (min-width: 900px) {
+  .panel {
+    --stage-inset: var(--gutter);
+
+    gap: var(--space-sm);
+    padding-block: var(--space-xs) var(--space-md);
+  }
 }
 
 /*
  * The panel is a click-through layer so that everything which is not the image
- * or a control — the empty space beside a portrait image, most of the screen
- * on a wide monitor — still reaches the backdrop and closes the lightbox.
- * Only the things worth clicking take pointer events back.
+ * or a control still reaches the backdrop and closes the lightbox. Only the
+ * things worth touching take pointer events back; the track takes them for the
+ * whole stage, because that is where a swipe starts, and closes on a tap that
+ * lands beside the photograph itself.
  */
 .close,
-.footer,
-.image,
+.footerInner,
+.track,
 .caption,
 .nav {
   pointer-events: auto;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Bar: where you are, and the way out                                        */
+/* -------------------------------------------------------------------------- */
+
+.bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  width: 100%;
+  min-height: 46px;
+  padding-inline: var(--gutter);
+}
+
+.counter {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4em;
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--color-text);
+}
+
+.counterTotal {
+  font-size: var(--fs-micro);
+  letter-spacing: 0.22em;
+  color: var(--color-text-dim);
+}
+
 .close {
-  position: absolute;
-  top: var(--space-xs);
-  right: var(--gutter);
   display: grid;
   place-items: center;
   /* 46px keeps the tap target above the 44px minimum on touch. */
   width: 46px;
   height: 46px;
+  /* Right-hand end of the bar whether or not there is a counter beside it. */
+  margin-left: auto;
   color: var(--color-text);
   border: 1px solid var(--color-line);
   clip-path: polygon(
@@ -79,11 +125,14 @@
   border-color: var(--color-line-strong);
 }
 
+/* -------------------------------------------------------------------------- */
+/* Figure, stage, track                                                       */
+/* -------------------------------------------------------------------------- */
+
 /*
  * `min-height: 0` is load-bearing. A flex item defaults to `min-height: auto`,
- * which refuses to shrink below its content — so without this the image keeps
- * its natural height and pushes the footer out of the panel instead of
- * yielding to it.
+ * which refuses to shrink below its content — so without it the figure would
+ * push the footer out of the panel instead of yielding to it.
  */
 .figure {
   position: relative;
@@ -96,13 +145,83 @@
   gap: var(--space-2xs);
   width: 100%;
   margin: 0;
+  padding-inline: var(--stage-inset);
 }
 
 /*
- * The arrows are positioned against the figure rather than the panel so they
- * sit centred on the image band and never drift down over the footer as the
- * image's height changes from one photo to the next. Out of flow, so they
- * take nothing away from the space the image gets.
+ * The stage is the room the photograph has, and a size container: the frame
+ * inside it is computed from the stage's own width and height (`cqw`, `cqh`),
+ * which is what lets it be as large as possible in both directions at once
+ * without knowing anything about the file. Containment also means the stage's
+ * size cannot depend on its contents — the photograph cannot push back.
+ */
+.stage {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  container-type: size;
+}
+
+.track {
+  position: absolute;
+  inset: 0;
+  /* The gesture belongs to the track, not to the browser's scrolling. */
+  touch-action: none;
+  will-change: transform;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .track[data-multiple] {
+    cursor: grab;
+  }
+
+  .track[data-multiple]:active {
+    cursor: grabbing;
+  }
+}
+
+/* One page per slide, `--slot` pages from the open one: -1, 0, 1. */
+.slide {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transform: translate3d(calc(var(--slot) * (100% + var(--page-gap))), 0, 0);
+}
+
+.picture {
+  display: contents;
+}
+
+/*
+ * `--frame-w` is the gallery's frame: its shape (`--shape`, width over height)
+ * at the largest size that fits the stage. The photograph is that frame, or —
+ * for one of other proportions (`--ratio`) — the largest box of its own shape
+ * that fits inside it. Either way the answer comes from the stage and two
+ * numbers, never from how many pixels the file happens to have.
+ */
+.image {
+  --frame-w: min(100cqw, calc(100cqh * var(--shape)));
+
+  display: block;
+  width: min(var(--frame-w), calc(var(--frame-w) / var(--shape) * var(--ratio)));
+  height: auto;
+  aspect-ratio: var(--ratio);
+  /* The tolerance on the frame's proportions is a crop of a pixel or two. */
+  object-fit: cover;
+  border: 1px solid var(--color-line-soft);
+  /* The tile's own image stands in here until the larger file arrives. */
+  background: var(--color-surface) center / cover no-repeat;
+  /* The swipe is a page turn, not a text selection or a native image drag. */
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/*
+ * The arrows are positioned against the figure so they sit centred on the
+ * image band and never drift down over the footer. Out of flow, so they take
+ * nothing away from the space the image gets.
  */
 .nav {
   position: absolute;
@@ -142,61 +261,29 @@
 }
 
 .prev {
-  left: 0;
+  left: var(--stage-inset);
 }
 
 .next {
-  right: 0;
+  right: var(--stage-inset);
 }
 
 /*
- * `display: contents` so the wrapper disappears from layout and the `<img>`
- * becomes the flex item of `.figure` directly. Otherwise the picture element
- * sits between them, sized to its content, and the image's `max-height: 100%`
- * resolves against that auto height instead of the space the figure has left —
- * which breaks the one constraint holding the footer on screen.
+ * On touch the page turns under the finger, and arrows this size sat on the
+ * photograph's own edges. They leave the screen but not the page: a screen
+ * reader's swipe moves between elements, not photographs, so the two buttons
+ * are still how it gets from one to the next.
  */
-.picture {
-  display: contents;
-}
-
-.image {
-  max-width: 100%;
-  /* Bounded by the figure, which is bounded by the panel: the image is always
-     the element that gives way, never the button below it. */
-  max-height: 100%;
-  width: auto;
-  height: auto;
-  object-fit: contain;
-  border: 1px solid var(--color-line-soft);
-  background: var(--color-surface);
-  /* Remounted on every step through the gallery, so this runs per photo. */
-  animation: lightbox-photo-in var(--dur-mid) var(--ease-out) both;
-  /* The swipe is a page turn, not a text selection or a native image drag. */
-  user-select: none;
-  -webkit-user-drag: none;
-}
-
-@keyframes lightbox-photo-in {
-  from {
-    opacity: 0;
+@media (hover: none) and (pointer: coarse) {
+  .nav {
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    clip-path: inset(50%);
   }
-  to {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .image {
-    animation: none;
-  }
-}
-
-.counter {
-  margin: 0;
-  color: var(--color-text-dim);
-  font-size: var(--fs-micro);
-  letter-spacing: 0.22em;
 }
 
 .caption {
@@ -212,12 +299,23 @@
   overflow: hidden;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Footer: the step out to Instagram                                          */
+/* -------------------------------------------------------------------------- */
+
 .footer {
-  display: flex;
   flex: 0 0 auto;
+  width: 100%;
+  padding-inline: var(--gutter);
+}
+
+.footerInner {
+  display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--space-2xs);
+  width: fit-content;
+  margin-inline: auto;
   text-align: center;
 }
 
@@ -239,7 +337,7 @@
 
   .panel {
     gap: var(--space-2xs);
-    padding-top: var(--space-xs);
+    padding-block: var(--space-3xs) var(--space-2xs);
   }
 
   .caption {

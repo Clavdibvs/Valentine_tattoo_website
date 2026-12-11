@@ -74,6 +74,13 @@
 .title {
   position: relative;
   margin: 0;
+  /*
+   * A finger dragged sideways across the lettering carries the live light
+   * with it (`ChromeLight`). Left to the browser, any drag is the start of a
+   * pan and the page stops hearing about the finger; this keeps vertical
+   * drags as scrolling and pinches as zooming, and hands the page the rest.
+   */
+  touch-action: pan-y pinch-zoom;
 }
 
 /* The wordmark is art, so it is sized by width rather than by font size. */

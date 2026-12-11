@@ -1,0 +1,58 @@
+/*
+ * The chrome lattice under an open gallery (`ChromeLattice.tsx`), and the one
+ * canvas it is drawn on (`lattice.ts`). Phones only.
+ */
+.lattice {
+  display: none;
+}
+
+@media (max-width: 47.9375rem) {
+  .lattice {
+    position: absolute;
+    inset: 0;
+    display: block;
+    pointer-events: none;
+    /* Whole where the photographs slide; held down under the counter at the
+       top and under the caption and the button at the bottom, which are read. */
+    mask-image: linear-gradient(
+      to bottom,
+      rgb(0 0 0 / 0.5) 0,
+      #000 6.5rem,
+      #000 calc(100% - 11rem),
+      rgb(0 0 0 / 0.4) calc(100% - 7rem),
+      rgb(0 0 0 / 0.4) 100%
+    );
+  }
+}
+
+/* Where the canvas waits between galleries: the size of the screen, unseen. */
+.shelf {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  visibility: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.ground {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+/* A lattice that was not ready when its gallery opened comes in when it is;
+   one that was is simply there, under the gallery's own fade. */
+.ground canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 500ms ease;
+}
+
+.ground[data-live] canvas {
+  opacity: 1;
+}

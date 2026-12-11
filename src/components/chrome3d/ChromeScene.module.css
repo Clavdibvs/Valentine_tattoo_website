@@ -1,0 +1,23 @@
+/*
+ * A chrome relief drawn live (`ChromeScene.tsx`). The canvas is light on
+ * nothing: until it has a frame to show there is nothing here to see.
+ */
+.scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.scene canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 700ms ease;
+}
+
+.scene[data-live] canvas {
+  opacity: 1;
+}

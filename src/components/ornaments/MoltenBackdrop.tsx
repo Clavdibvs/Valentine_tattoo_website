@@ -113,10 +113,17 @@ const MOLTEN = {
   colorMode: "molten",
   grain: false,
   grainIntensity: 0,
-  // No pointer tracking: the animation is meant to live on its own.
+  // No pointer tracking: the field does not follow anything around.
   mouseInteraction: false,
   mouseStrength: 0,
   opacity: 1,
+  /*
+   * What it does answer: the field flows faster while the page is being
+   * scrolled and eases back when it stops. 1.8 is up to 2.8 times its resting
+   * speed on a hard flick; 0 switches it off. At rest it changes nothing — not
+   * a pixel, not the pace.
+   */
+  scrollBoost: 1.8,
 } as const;
 
 /**
@@ -223,6 +230,65 @@ function bladeBand(): string {
   return `linear-gradient(180deg, ${stops.join(", ")})`;
 }
 
+/**
+ * The ring of light a tap sends out through the metal.
+ *
+ * It is the blade's light with a different shape, and it sits where the blade
+ * does for the blade's reason: inside the molten group there is no headroom —
+ * the matte is the brightest thing the group can hold, and a ring drawn into
+ * the field itself (it was tried) changed nothing on screen. Out here it is a
+ * plain colour-dodge on the finished backdrop: black stays black, so the ring
+ * does not light the page — it lights the metal it passes over.
+ *
+ *   strength  how much of the dodge applies at the finger. It thins to nothing.
+ *   life      how long the ring travels, in milliseconds.
+ *   reach     how wide it ends, in multiples of the screen's longer side: past
+ *             2, a tap in one corner still reaches the opposite one.
+ *   band      how much of the ring's radius is light. It widens as it spreads.
+ *   size      the ring's own size, in pixels, before it is scaled up. Small on
+ *             purpose: it is a soft gradient, and the layer the compositor
+ *             holds for it is this size squared, not the screen's.
+ */
+const RING = {
+  strength: 0.95,
+  life: 1500,
+  reach: 2.3,
+  band: 0.34,
+  size: 256,
+  /** How many can be travelling at once; a fourth tap reuses the oldest. */
+  count: 3,
+} as const;
+
+/** A press counts as a tap if it ends this soon and this close to where it began. */
+const TAP_MS = 450;
+const TAP_PX = 12;
+
+/**
+ * The ring as a gradient: the blade's own raised-cosine band (see `bladeBand`)
+ * bent into a circle, its pink on the inside edge and its violet leading.
+ */
+function ringBand(): string {
+  const STEPS = 14;
+  const from = (1 - RING.band) * 100;
+  const stops: string[] = ["rgb(0 0 0) 0%"];
+  for (let i = 0; i <= STEPS; i++) {
+    const t = (i / STEPS) * 2 - 1;
+    const bell = Math.cos((t * Math.PI) / 2) ** 2;
+    const edge = t < 0 ? BLADE.trail : BLADE.lead;
+    const drift = Math.abs(t) ** 1.5;
+    const rgb = BLADE.core.map((core, channel) =>
+      Math.round(255 * bell * (core + (edge[channel] - core) * drift)),
+    );
+    stops.push(`rgb(${rgb.join(" ")}) ${(from + (i / STEPS) * RING.band * 100).toFixed(2)}%`);
+  }
+  return `radial-gradient(closest-side, ${stops.join(", ")})`;
+}
+
+const RING_STYLE = {
+  "--ring-band": ringBand(),
+  "--ring-size": `${RING.size}px`,
+} as React.CSSProperties;
+
 const BLADE_STYLE = {
   "--blade-opacity": BLADE.opacity,
   "--blade-band": bladeBand(),
@@ -252,6 +318,7 @@ export function MoltenBackdrop({
   const layerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const bladeRef = useRef<HTMLDivElement>(null);
+  const ringsRef = useRef<HTMLDivElement>(null);
 
   // Scheduled rather than set inline, here and below: `onIntroDone` calls back
   // synchronously when the intro is already over, and a `setState` reached from
@@ -326,8 +393,10 @@ export function MoltenBackdrop({
       if (!layer || !viewport) return;
       const hold = `translate3d(0, ${-layer.getBoundingClientRect().top}px, 0)`;
       viewport.style.transform = hold;
-      // The blade shares the layer's origin, so the same offset pins it too.
+      // The blade and the rings share the layer's origin, so the same offset
+      // pins them too.
       if (bladeRef.current) bladeRef.current.style.transform = hold;
+      if (ringsRef.current) ringsRef.current.style.transform = hold;
     };
     const request = () => {
       if (!raf) raf = requestAnimationFrame(sync);
@@ -349,6 +418,75 @@ export function MoltenBackdrop({
       window.removeEventListener("orientationchange", request);
       window.visualViewport?.removeEventListener("resize", request);
       window.visualViewport?.removeEventListener("scroll", request);
+    };
+  }, [mounted]);
+
+  /*
+   * A tap sends a ring out from the finger.
+   *
+   * A tap, not the start of a scroll: only a press that ends quickly where it
+   * began. Scrolling already has its own answer in the field. The rings are
+   * three pooled elements moved by the compositor; their layer is blended only
+   * while one is travelling and hidden outright otherwise, so a page nobody
+   * is tapping pays nothing for this.
+   */
+  useEffect(() => {
+    const host = ringsRef.current;
+    if (!mounted || !host) return;
+    const pool = Array.from(host.children) as HTMLElement[];
+    let next = 0;
+    let travelling = 0;
+    let press: { x: number; y: number; at: number } | null = null;
+
+    const onDown = (event: PointerEvent) => {
+      if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) return;
+      press = { x: event.clientX, y: event.clientY, at: performance.now() };
+    };
+    const onCancel = () => {
+      press = null;
+    };
+    const onUp = (event: PointerEvent) => {
+      const from = press;
+      press = null;
+      if (!from || !event.isPrimary) return;
+      if (performance.now() - from.at > TAP_MS) return;
+      if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > TAP_PX) return;
+      // Under a dialog the backdrop is covered: nothing there to light.
+      if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
+
+      const ring = pool[next];
+      next = (next + 1) % pool.length;
+      if (!ring) return;
+      const box = host.getBoundingClientRect();
+      ring.style.left = `${event.clientX - box.left}px`;
+      ring.style.top = `${event.clientY - box.top}px`;
+      ring.getAnimations().forEach((animation) => animation.cancel());
+
+      const full = (RING.reach * Math.max(window.innerWidth, window.innerHeight)) / RING.size;
+      travelling += 1;
+      host.setAttribute("data-live", "");
+      // It leaves the finger briskly and slows as it spreads…
+      const spread = ring.animate(
+        [{ transform: `scale(${(full * 0.05).toFixed(3)})` }, { transform: `scale(${full.toFixed(3)})` }],
+        { duration: RING.life, easing: "cubic-bezier(0.16, 0.7, 0.3, 1)" },
+      );
+      // …and thins steadily, so it ends by fading out rather than by stopping.
+      ring.animate([{ opacity: RING.strength }, { opacity: 0 }], { duration: RING.life, easing: "linear" });
+      const done = () => {
+        travelling -= 1;
+        if (travelling <= 0) host.removeAttribute("data-live");
+      };
+      spread.finished.then(done, done);
+    };
+
+    window.addEventListener("pointerdown", onDown, { passive: true });
+    window.addEventListener("pointerup", onUp, { passive: true });
+    window.addEventListener("pointercancel", onCancel, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      pool.forEach((ring) => ring.getAnimations().forEach((animation) => animation.cancel()));
     };
   }, [mounted]);
 
@@ -385,6 +523,16 @@ export function MoltenBackdrop({
           data-decor=""
         >
           <span className={styles.beam} />
+        </div>
+      ) : null}
+
+      {/* The rings a tap sends out. Above the molten group, as the blade is,
+          and with it switched off on the reading pages. */}
+      {mounted && blade ? (
+        <div ref={ringsRef} className={styles.rings} style={RING_STYLE} aria-hidden="true" data-decor="">
+          {Array.from({ length: RING.count }, (_, index) => (
+            <span key={index} />
+          ))}
         </div>
       ) : null}
     </>

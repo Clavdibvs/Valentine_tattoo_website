@@ -32,20 +32,38 @@ type ManifestItem = {
   src: string;
   width: number;
   height: number;
+  /**
+   * The widths that exist on disk for this item, ascending. Photographs have
+   * 400/800/1200; a Reel's poster is a frame of a 720px video and stops there.
+   */
+  variants?: number[];
   mediaType: string;
   video?: string;
 };
 
 const sets = manifest as Record<string, ManifestItem[]>;
 
-/** Widths emitted by the build script, in the order they go into `srcset`. */
-const WIDTHS = [400, 800, 1200] as const;
+/** What a manifest entry without `variants` has: the build's standard widths. */
+const STANDARD_WIDTHS = [400, 800, 1200];
+
+/** The fallback `src` is the widest file that is not heavier than a phone needs. */
+const DISPLAY_WIDTH = 800;
 
 function toMedia(item: ManifestItem, permalink: string): InstagramMedia {
+  /*
+   * Each `w` descriptor is the width of the file it names, exactly. The browser
+   * lays an image out from that number before a single byte has arrived, so a
+   * descriptor that flatters the file makes the image smaller on the page —
+   * which is how seventeen Reel posters once opened at 58% of the photographs
+   * next to them.
+   */
+  const widths = item.variants?.length ? item.variants : STANDARD_WIDTHS;
+  const display = widths.filter((w) => w <= DISPLAY_WIDTH).at(-1) ?? widths[0];
+
   return {
     id: item.id,
-    displayUrl: `${item.src}-800.webp`,
-    srcSet: WIDTHS.map((w) => `${item.src}-${w}.webp ${w}w`).join(", "),
+    displayUrl: `${item.src}-${display}.webp`,
+    srcSet: widths.map((w) => `${item.src}-${w}.webp ${w}w`).join(", "),
     width: item.width,
     height: item.height,
     permalink,

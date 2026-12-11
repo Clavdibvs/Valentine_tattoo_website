@@ -215,3 +215,54 @@
     translate: 0 15lvh;
   }
 }
+
+/* --------------------------------------------------------------------------
+   The rings — a tap's answer
+
+   The blade's light in another shape: a second colour-dodge above the molten
+   group, for the same reason and with the same property — black is the
+   identity, so a ring passing over the empty middle of the page lights
+   nothing, and passing over an ornament makes it flare. Each ring is a small
+   soft disc scaled up by the compositor from where the finger landed (the
+   component writes the position and runs the animation).
+
+   The layer only blends while a ring is travelling. A blended layer is read
+   back from the page beneath it every frame it is shown; hidden, it is not
+   drawn at all.
+   -------------------------------------------------------------------------- */
+
+.rings {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 100lvh;
+  z-index: 1;
+  overflow: hidden;
+  mix-blend-mode: color-dodge;
+  visibility: hidden;
+  will-change: transform;
+  pointer-events: none;
+  user-select: none;
+}
+
+.rings[data-live] {
+  visibility: visible;
+}
+
+.rings > span {
+  position: absolute;
+  width: var(--ring-size, 256px);
+  height: var(--ring-size, 256px);
+  margin: calc(var(--ring-size, 256px) / -2) 0 0 calc(var(--ring-size, 256px) / -2);
+  border-radius: 50%;
+  background: var(--ring-band, none);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rings {
+    display: none;
+  }
+}

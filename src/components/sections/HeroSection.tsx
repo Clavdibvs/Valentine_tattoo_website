@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 
+import { ChromeLight } from "@/components/chrome/ChromeLight";
 import { SideGlyphRail } from "@/components/ornaments/SideGlyphRail";
 import { SigilDiamond, SigilStar } from "@/components/ornaments/SigilStar";
 import { ChromeButton } from "@/components/ui/ChromeButton";
@@ -85,6 +86,9 @@ export function HeroSection() {
             <span className={styles.glint} aria-hidden="true" data-glint="">
               <span className={styles.glintBar} data-glint-bar="" />
             </span>
+            {/* Once it is running, the live light takes over from the glint:
+                the same lettering, lit from its own relief. */}
+            <ChromeLight />
           </h1>
 
           {/*

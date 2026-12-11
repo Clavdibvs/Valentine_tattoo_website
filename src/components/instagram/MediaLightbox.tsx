@@ -1,9 +1,20 @@
 "use client";
 
-import { AnimatePresence, motion, useReducedMotion, type PanInfo } from "motion/react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  animate,
+  AnimatePresence,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useTransform,
+  type MotionValue,
+  type PanInfo,
+} from "motion/react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { ChromeLattice } from "@/components/chrome3d/ChromeLattice";
+import type { StagePulse } from "@/components/chrome3d/engine/stage";
 import { SigilStar } from "@/components/ornaments/SigilStar";
 import { ChromeButton } from "@/components/ui/ChromeButton";
 import {
@@ -22,11 +33,46 @@ import styles from "./MediaLightbox.module.css";
 const FOCUSABLE =
   'a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
-const LIGHTBOX_SIZES = "(max-width: 900px) 92vw, min(78vh, 900px)";
+export type LightboxShape = "post" | "story";
 
-/** How far a swipe must travel, or how fast it must flick, to turn the page. */
-const SWIPE_DISTANCE = 60;
-const SWIPE_VELOCITY = 380;
+/** Width over height of the frame every photograph of a gallery is shown in. */
+const SHAPE_RATIO: Record<LightboxShape, number> = { post: 4 / 5, story: 9 / 16 };
+
+/**
+ * What the frame measures, for the browser's choice of file: the screen's
+ * width, or what the height leaves once the bar and the footer have taken
+ * theirs (about 190px of the panel), whichever binds first. It has to be said
+ * in `sizes` because the choice is made before layout exists to be measured.
+ */
+const LIGHTBOX_SIZES: Record<LightboxShape, string> = {
+  post: "min(100vw, calc((100vh - 190px) * 0.8))",
+  story: "min(100vw, calc((100vh - 190px) * 0.5625))",
+};
+
+/** A photograph this close to the frame's proportions simply takes them. */
+const RATIO_TOLERANCE = 0.02;
+
+/** Space between one photograph and the next while the page turns, in px. */
+const PAGE_GAP = 28;
+
+/** A swipe turns the page once its throw would carry it this far (px, capped by the page). */
+const TURN_DISTANCE = 110;
+/** How much of the release speed counts as travel, in seconds. */
+const TURN_THROW = 0.2;
+/** A pull down closes past this distance (px) or this speed (px/s). */
+const CLOSE_DISTANCE = 110;
+const CLOSE_VELOCITY = 620;
+
+/** A constraint far enough away to never be reached: the axis is free. */
+const FREE = 4000;
+
+/** Critically damped: the photograph arrives and stops, with no bounce. */
+const SETTLE = { type: "spring", stiffness: 420, damping: 41 } as const;
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+/** Monotonic id shared across galleries so every swipe or opening impulse is unique to the singleton 3D stage. */
+let nextPulseId = 0;
 
 /**
  * The enlarged view of a gallery tile.
@@ -35,25 +81,36 @@ const SWIPE_VELOCITY = 380;
  * here, and the link to Instagram is a second, explicit step underneath it —
  * so looking at the work no longer costs the visitor the page they were on.
  *
- * The whole gallery comes with it: arrows, arrow keys and a horizontal swipe
- * move through the section's other images without closing and reopening.
+ * ## One frame for the whole gallery
+ *
+ * Every photograph of a gallery is shown in the same frame: the gallery's own
+ * shape — 4:5 for the feed, 9:16 for the stories — at the largest size the
+ * screen allows. The frame is computed in CSS from the stage it sits in
+ * (container units), never from the file.
+ *
+ * It used to be the other way round: the image was `width: auto` under a
+ * `max-height`, so it could never be larger than the browser believed the file
+ * to be — and seventeen Reel posters were 675px files declared as 800 and
+ * 1200. On a phone they opened at 58% of the photographs beside them. A frame
+ * that does not ask the file anything cannot be told the wrong answer.
+ *
+ * ## A phone's gestures
+ *
+ * The photograph and its two neighbours sit on one track that follows the
+ * finger: sideways turns the page, with the next picture already arriving
+ * behind the one leaving; downward pulls the picture away from a backdrop that
+ * thins as it goes, and lets go of it past a threshold. Arrow keys and the
+ * arrows on a pointer device move the same track. On touch the arrows are
+ * hidden from sight — they sat on the picture's edges — and kept for screen
+ * readers, for whom a swipe means something else.
  *
  * ## Why the footer can never be pushed away
  *
  * The whole point of this component is the button under the image, and on a
- * phone that is exactly what a naive layout loses: a tall image in a column
- * grows until the button is somewhere below the fold, unreachable because the
- * overlay does not scroll.
- *
- * Two rules prevent it. The panel is sized in `svh` — the *smallest* the
- * viewport ever gets, so nothing is hidden behind Safari's collapsing toolbar
- * at any point in its animation — and the figure is `flex: 1` with
- * `min-height: 0`, which is what actually permits it to shrink. Without the
- * `min-height` override a flex item refuses to go below its content size, and
- * the image wins the argument against the button every time.
- *
- * The image is then bounded by `max-height: 100%` inside that figure, so it
- * scales down to whatever room is left rather than claiming its own.
+ * phone that is exactly what a naive layout loses. The panel is sized in `svh`
+ * — the *smallest* the viewport ever gets, so nothing hides behind Safari's
+ * collapsing toolbar — and the stage is the one flexible row in it: the frame
+ * takes what is left after the bar and the footer, never the reverse.
  *
  * ## Why it is rendered through a portal
  *
@@ -61,12 +118,8 @@ const SWIPE_VELOCITY = 380;
  * transform, filter or perspective on it — any of those makes that ancestor the
  * containing block instead. The tiles sit inside sections that GSAP animates
  * and that carry `data-parallax`, so rendered in place the overlay measured
- * 1400x715 starting 164px down the page: the image overflowed the bottom, and
- * the backdrop covered so little that clicking beside the image hit the section
- * behind it rather than closing.
- *
- * Moving the subtree to `document.body` removes every transformed ancestor from
- * the chain, and `inset: 0` means the viewport again.
+ * 1400x715 starting 164px down the page. Moving the subtree to `document.body`
+ * removes every transformed ancestor from the chain.
  */
 export function MediaLightbox({
   items,
@@ -74,6 +127,8 @@ export function MediaLightbox({
   onIndexChange,
   onClose,
   morphed = false,
+  shape = "post",
+  placeholderFor,
 }: {
   /** The whole gallery this lightbox belongs to. */
   items: InstagramMedia[];
@@ -86,8 +141,16 @@ export function MediaLightbox({
    * not fade in on top of that flight, or the picture dims halfway through.
    */
   morphed?: boolean;
+  /** The gallery's proportions: the frame every photograph is shown in. */
+  shape?: LightboxShape;
+  /**
+   * The image a tile is already showing, if it has one loaded. It stands in
+   * until the larger file arrives, so a photograph never opens as an empty box.
+   */
+  placeholderFor?: (index: number) => string | undefined;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotion();
   const titleId = useId();
   const open = index !== null;
@@ -110,8 +173,30 @@ export function MediaLightbox({
   useScrollLock(open);
 
   /* -------------------------------------------------------------------- */
-  /* Moving through the gallery                                            */
+  /* The track                                                             */
   /* -------------------------------------------------------------------- */
+  /*
+   * `x` and `y` are where the finger has taken the track, and nothing else:
+   * at rest both are zero, so the open photograph is in place from the first
+   * frame without anything having been measured — which the morph from the
+   * tile depends on, since it flies to wherever the photograph is at that
+   * moment.
+   */
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+  // Pulled down, the backdrop thins and the picture comes away from it.
+  const dim = useTransform(y, [0, 340], [1, 0.2], { clamp: true });
+  const pull = useTransform(y, [0, 340], [1, 0.84], { clamp: true });
+  const chrome = useTransform(y, [0, 140], [1, 0], { clamp: true });
+
+  const settle = useCallback(
+    (value: MotionValue<number>, velocity = 0) => {
+      if (reduce) value.jump(0);
+      else animate(value, 0, { ...SETTLE, velocity });
+    },
+    [reduce],
+  );
+
   /*
    * Clamped rather than wrapped, and the control at the end is disabled — the
    * same way the carousel on the page behaves at its own edges. Wrapping would
@@ -128,33 +213,138 @@ export function MediaLightbox({
     if (index !== null && index < items.length - 1) onIndexChange(index + 1);
   }, [index, items.length, onIndexChange]);
 
+  /** Speed the finger left the track with, handed to the page turn it started. */
+  const release = useRef(0);
+  /** Latest shockwave impulse handed to `ChromeLattice` without triggering React renders. */
+  const pulseRef = useRef<StagePulse | null>(null);
+  /** Avoids double-emitting when `onDragEnd` already fired the impulse for a page turn. */
+  const dragPulsedRef = useRef(false);
+
+  const emitPulse = useCallback((px: number, py: number, dir: number, strength: number) => {
+    nextPulseId += 1;
+    pulseRef.current = { id: nextPulseId, x: px, y: py, dir, strength };
+  }, []);
+
+  /*
+   * Turning the page.
+   *
+   * The slides are placed by their distance from the open one, so when the
+   * index changes every slide moves over by one page at once. The track is
+   * moved back by the same page in the same frame — nothing on screen has
+   * moved — and then let go: it settles to zero, which is the new photograph
+   * arriving. A swipe released at -130px therefore continues from -130px, at
+   * the speed it was released with.
+   */
+  const shown = useRef<number | null>(index);
+  /** The photograph in the frame, kept while the lightbox closes: the ground under it must not leap back to the first. */
+  const framed = useRef(index ?? 0);
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = index;
+    if (index !== null) framed.current = index;
+    // Closing: the pose is kept, so the way out starts where the finger left it.
+    if (index === null) {
+      pulseRef.current = null;
+      dragPulsedRef.current = false;
+      return;
+    }
+    if (before === null) {
+      x.jump(0);
+      y.jump(0);
+      dragPulsedRef.current = false;
+      return;
+    }
+
+    const turned = index - before;
+    if (turned === 0) return;
+    const velocity = release.current;
+    release.current = 0;
+    const fromDrag = dragPulsedRef.current;
+    dragPulsedRef.current = false;
+    if (!fromDrag && !reduce) {
+      emitPulse(turned > 0 ? 0.64 : 0.36, 0.5, Math.sign(turned), 0.72);
+    }
+    // More than one page at once is a cut, not a ride past everything between.
+    if (reduce || Math.abs(turned) !== 1) {
+      x.jump(0);
+      return;
+    }
+    const page = (stageRef.current?.clientWidth ?? window.innerWidth) + PAGE_GAP;
+    x.jump(x.get() + turned * page);
+    animate(x, 0, { ...SETTLE, velocity });
+  }, [emitPulse, index, reduce, x, y]);
+
+  /**
+   * Where the gallery stands, for the ground it lies on (`ChromeLattice`): the
+   * photograph in the frame, and how far the track has carried the next one
+   * in. The page and the track change together, above, so this never jumps
+   * when a page turns.
+   */
+  const standing = useCallback(() => {
+    const wide = (stageRef.current?.clientWidth ?? window.innerWidth) + PAGE_GAP;
+    return framed.current - x.get() / wide;
+  }, [x]);
+
+  /** Live drag offsets [horizontal in page-widths, vertical pull-down 0..1] for the 3D chrome lattice. */
+  const latticeDrag = useCallback((): readonly [number, number] => {
+    const wide = (stageRef.current?.clientWidth ?? window.innerWidth) + PAGE_GAP;
+    return [-x.get() / wide, Math.min(Math.max(y.get() / 340, 0), 1)];
+  }, [x, y]);
+
+  const latticePulse = useCallback(() => pulseRef.current, []);
+
   /**
    * A flick counts as much as a long drag: a short, fast swipe is how people
-   * actually page through images on a phone, and requiring the full distance
-   * every time makes the gallery feel stuck.
+   * actually page through images on a phone, so the release speed is counted
+   * as distance still to come.
    */
   const onDragEnd = useCallback(
     (_event: unknown, info: PanInfo) => {
-      const travelled = info.offset.x;
-      const flicked = info.velocity.x;
-      if (travelled < -SWIPE_DISTANCE || flicked < -SWIPE_VELOCITY) goNext();
-      else if (travelled > SWIPE_DISTANCE || flicked > SWIPE_VELOCITY) goPrev();
+      const { offset, velocity, point } = info;
+
+      if (Math.abs(offset.y) > Math.abs(offset.x)) {
+        if (offset.y > CLOSE_DISTANCE || velocity.y > CLOSE_VELOCITY) onClose();
+        else settle(y, velocity.y);
+        return;
+      }
+
+      const page = stageRef.current?.clientWidth ?? window.innerWidth;
+      const thrown = offset.x + velocity.x * TURN_THROW;
+      const needed = Math.min(TURN_DISTANCE, page * 0.3);
+      const turn = thrown < -needed ? 1 : thrown > needed ? -1 : 0;
+      const target = index === null ? -1 : index + turn;
+      const px = Math.min(Math.max((point.x - window.scrollX) / Math.max(window.innerWidth, 1), 0.1), 0.9);
+      const py = Math.min(Math.max((point.y - window.scrollY) / Math.max(window.innerHeight, 1), 0.12), 0.88);
+
+      if (turn !== 0 && target >= 0 && target < items.length) {
+        release.current = velocity.x;
+        if (!reduce) {
+          dragPulsedRef.current = true;
+          const strength = Math.min(0.95, 0.62 + Math.abs(velocity.x) / 1800);
+          emitPulse(px, py, turn, strength);
+        }
+        onIndexChange(target);
+      } else {
+        // Elastic rebound against the edge wakes a soft, restrained horizontal wave.
+        if (!reduce && (Math.abs(offset.x) > 48 || Math.abs(velocity.x) > 420)) {
+          const edgeStrength = Math.min(0.45, Math.max(0.28, Math.abs(offset.x) / 200));
+          const edgeDir = -Math.sign(offset.x || velocity.x || 1);
+          emitPulse(offset.x > 0 ? 0.14 : 0.86, py, edgeDir, edgeStrength);
+        }
+        settle(x, velocity.x);
+      }
     },
-    [goNext, goPrev],
+    [emitPulse, index, items.length, onClose, onIndexChange, reduce, settle, x, y],
   );
 
-  /*
-   * The neighbours are fetched as soon as an image opens, so a swipe shows the
-   * next photo instead of a gap while it downloads.
-   */
-  useEffect(() => {
-    if (index === null) return;
-    for (const neighbour of [items[index - 1], items[index + 1]]) {
-      if (!neighbour) continue;
-      const preload = new Image();
-      preload.src = neighbour.displayUrl;
-    }
-  }, [index, items]);
+  /** A tap beside the photograph closes, as a click on the backdrop does. */
+  const onTap = useCallback(
+    (event: MouseEvent | TouchEvent | PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!target?.closest("[data-lightbox-photo]")) onClose();
+    },
+    [onClose],
+  );
 
   /* -------------------------------------------------------------------- */
   /* Escape, arrows, focus trap                                            */
@@ -274,7 +464,7 @@ export function MediaLightbox({
 
   return createPortal(
     <AnimatePresence>
-      {media ? (
+      {media && index !== null ? (
         <motion.div
           key="media-lightbox"
           className={styles.overlay}
@@ -286,32 +476,36 @@ export function MediaLightbox({
           aria-modal="true"
           aria-labelledby={titleId}
         >
-          <div className={styles.backdrop} aria-hidden="true" onClick={onClose} />
+          <motion.div className={styles.backdrop} style={{ opacity: dim }} aria-hidden="true" onClick={onClose}>
+            {/* On a phone the photographs slide over the chrome lattice. */}
+            <ChromeLattice
+              pages={items.length}
+              position={standing}
+              gap={PAGE_GAP}
+              drag={latticeDrag}
+              pulse={latticePulse}
+            />
+          </motion.div>
 
           <div ref={panelRef} className={styles.panel}>
             <h2 id={titleId} className="sr-only">
               {copy.label}
             </h2>
 
-            <button type="button" className={styles.close} onClick={onClose} aria-label={copy.close}>
-              <CloseIcon size={22} />
-            </button>
+            <motion.div className={styles.bar} style={{ opacity: chrome }}>
+              {multiple ? (
+                <p className={styles.counter} aria-hidden="true">
+                  <span className="u-index">{pad(index + 1)}</span>
+                  <span className={styles.counterTotal}>/ {pad(items.length)}</span>
+                </p>
+              ) : null}
 
-            <motion.figure
-              className={styles.figure}
-              variants={frame}
-              /*
-               * Drag only turns the page — the constraints pin it back to
-               * centre, so the image never actually travels anywhere. What the
-               * gesture buys is the feel: the picture answers the finger, which
-               * is what tells someone mid-swipe that swiping is a thing here.
-               */
-              drag={multiple && !reduce ? "x" : false}
-              dragConstraints={{ left: 0, right: 0 }}
-              dragElastic={0.16}
-              dragMomentum={false}
-              onDragEnd={onDragEnd}
-            >
+              <button type="button" className={styles.close} onClick={onClose} aria-label={copy.close}>
+                <CloseIcon size={22} />
+              </button>
+            </motion.div>
+
+            <motion.figure className={styles.figure} variants={frame}>
               {multiple ? (
                 <>
                   <button
@@ -335,8 +529,54 @@ export function MediaLightbox({
                 </>
               ) : null}
 
-              {/* Keyed on the item so a new photo fades in rather than snapping. */}
-              <MediaImage key={media.id} media={media} />
+              <div
+                ref={stageRef}
+                className={styles.stage}
+                style={{ "--shape": SHAPE_RATIO[shape], "--page-gap": `${PAGE_GAP}px` } as React.CSSProperties}
+              >
+                <motion.div
+                  className={styles.track}
+                  style={{ x, y, scale: pull }}
+                  /*
+                   * Both axes, locked to whichever the finger takes first:
+                   * sideways turns the page, downward lets go of the picture.
+                   * Sideways is free only toward a photograph that exists; at
+                   * either end of the gallery, and upward, the track resists.
+                   */
+                  drag={multiple ? true : "y"}
+                  dragDirectionLock
+                  dragConstraints={{ left: hasNext ? -FREE : 0, right: hasPrev ? FREE : 0, top: 0, bottom: FREE }}
+                  dragElastic={{ left: 0.16, right: 0.16, top: 0.08, bottom: 0.16 }}
+                  dragMomentum={false}
+                  onDragEnd={onDragEnd}
+                  onTap={onTap}
+                  data-multiple={multiple ? "" : undefined}
+                >
+                  {/* The open photograph and its neighbours, keyed by item so a
+                      slide that stays on the track keeps its element — and its
+                      loaded image — as the page turns. */}
+                  {[-1, 0, 1].map((slot) => {
+                    const item = items[index + slot];
+                    if (!item) return null;
+                    return (
+                      <div
+                        key={item.id}
+                        className={styles.slide}
+                        style={{ "--slot": slot } as React.CSSProperties}
+                        aria-hidden={slot === 0 ? undefined : true}
+                      >
+                        <MediaImage
+                          media={item}
+                          shape={shape}
+                          current={slot === 0}
+                          placeholderFor={placeholderFor}
+                          position={index + slot}
+                        />
+                      </div>
+                    );
+                  })}
+                </motion.div>
+              </div>
 
               {media.captionExcerpt ? (
                 <figcaption className={styles.caption}>{media.captionExcerpt}</figcaption>
@@ -344,28 +584,24 @@ export function MediaLightbox({
             </motion.figure>
 
             <motion.div className={styles.footer} variants={frame}>
-              {multiple ? (
-                <p className={styles.counter} aria-hidden="true">
-                  {(index ?? 0) + 1} / {items.length}
+              <motion.div className={styles.footerInner} style={{ opacity: chrome }}>
+                <p className={`u-label ${styles.footerEyebrow}`}>
+                  <SigilStar size={10} />
+                  <span>{copy.ctaEyebrow}</span>
+                  <SigilStar size={10} />
                 </p>
-              ) : null}
 
-              <p className={`u-label ${styles.footerEyebrow}`}>
-                <SigilStar size={10} />
-                <span>{copy.ctaEyebrow}</span>
-                <SigilStar size={10} />
-              </p>
-
-              <ChromeButton
-                href={media.permalink}
-                external
-                size="md"
-                tracked
-                icon={<InstagramIcon size={19} />}
-                trailing={<ExternalIcon size={14} />}
-              >
-                {copy.cta}
-              </ChromeButton>
+                <ChromeButton
+                  href={media.permalink}
+                  external
+                  size="md"
+                  tracked
+                  icon={<InstagramIcon size={19} />}
+                  trailing={<ExternalIcon size={14} />}
+                >
+                  {copy.cta}
+                </ChromeButton>
+              </motion.div>
             </motion.div>
           </div>
         </motion.div>
@@ -378,34 +614,75 @@ export function MediaLightbox({
 /**
  * A plain `<img>` rather than `next/image`.
  *
- * Locally exported media already ships the three widths the build produced, so
- * there is nothing for the optimizer to do; remote Instagram media comes in a
- * single CDN size, so there is nothing for it to choose between. What is left
- * is `object-fit: contain` inside a box that shrinks, which a bare image does
- * directly and `fill` only does through an extra positioned wrapper.
+ * Locally exported media already ships the widths the build produced, so there
+ * is nothing for the optimizer to do; remote Instagram media comes in a single
+ * CDN size, so there is nothing for it to choose between.
+ *
+ * Its box is the gallery's frame, narrowed or shortened only for a photograph
+ * of genuinely different proportions (the one square post among the 4:5s) — so
+ * that one shows whole, at the same width as the rest, instead of cropped. The
+ * proportions come from the manifest; media from the live API does not say, and
+ * takes the frame until the file has loaded and can be asked.
  */
-function MediaImage({ media }: { media: InstagramMedia }) {
+function MediaImage({
+  media,
+  shape,
+  current,
+  position,
+  placeholderFor,
+}: {
+  media: InstagramMedia;
+  shape: LightboxShape;
+  /** The open photograph, as opposed to a neighbour waiting beside it. */
+  current: boolean;
+  position: number;
+  placeholderFor?: (index: number) => string | undefined;
+}) {
   const typeLabel = instagramContent.mediaTypeLabels[media.mediaType];
   const alt = media.captionExcerpt
     ? `${typeLabel} su Instagram: ${media.captionExcerpt}`
     : `${typeLabel} pubblicato su Instagram`;
 
+  const frame = SHAPE_RATIO[shape];
+  const declared = media.width && media.height ? media.width / media.height : null;
+  const [measured, setMeasured] = useState<number | null>(null);
+  const own = declared ?? measured ?? frame;
+  const ratio = Math.abs(own / frame - 1) < RATIO_TOLERANCE ? frame : own;
+
+  // Read once, as the slide mounts: by then the tile has long been on screen.
+  const [placeholder] = useState(() => placeholderFor?.(position));
+
   return (
     <picture className={styles.picture}>
       {media.srcSet ? (
-        <source type="image/webp" srcSet={media.srcSet} sizes={LIGHTBOX_SIZES} />
+        <source type="image/webp" srcSet={media.srcSet} sizes={LIGHTBOX_SIZES[shape]} />
       ) : null}
       <img
         src={media.displayUrl}
         alt={alt}
         className={styles.image}
+        style={
+          {
+            "--ratio": ratio,
+            backgroundImage: placeholder ? `url(${JSON.stringify(placeholder)})` : undefined,
+          } as React.CSSProperties
+        }
         width={media.width}
         height={media.height}
         decoding="async"
         draggable={false}
+        onLoad={
+          declared === null
+            ? (event) => {
+                const { naturalWidth, naturalHeight } = event.currentTarget;
+                if (naturalWidth > 0 && naturalHeight > 0) setMeasured(naturalWidth / naturalHeight);
+              }
+            : undefined
+        }
+        data-lightbox-photo=""
         // The gallery hands the shared view-transition name to this image, so
         // the tile that was clicked can fly into it (see InstagramFeed).
-        data-lightbox-image=""
+        data-lightbox-image={current ? "" : undefined}
       />
     </picture>
   );

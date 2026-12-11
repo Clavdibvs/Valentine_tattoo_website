@@ -65,6 +65,55 @@
   }
 }
 
+/*
+ * On touch there is no pointer to turn the tiles toward, so they answer the
+ * finger instead: a tile gives slightly under a press, and when the wall has
+ * finished arriving one pass of light runs across it, tile after tile, in the
+ * order they sit.
+ *
+ * Both wait for `data-arrived`. Until then the arrival is writing these same
+ * transforms on every frame, and a transition here would trail each write.
+ */
+@media (hover: none) {
+  .grid[data-arrived] .item > a {
+    transition: transform 180ms var(--ease-out);
+  }
+
+  .grid[data-arrived] .item > a:active {
+    transform: scale(0.955);
+  }
+
+  .grid .item [data-sheen] {
+    background: linear-gradient(
+      108deg,
+      transparent 43%,
+      rgba(255, 255, 255, 0.42) 49.5%,
+      rgba(226, 196, 255, 0.24) 52.5%,
+      transparent 59%
+    );
+  }
+
+  .grid[data-arrived] .item [data-sheen] {
+    animation: gallery-light 950ms var(--ease-out) calc(var(--i, 0) * 70ms + 120ms) backwards;
+  }
+}
+
+/* A bar of light crossing a photograph once, left to right. The sheen is
+   twice the tile, so a quarter of its own width either way is half a tile. */
+@keyframes gallery-light {
+  0% {
+    opacity: 0;
+    transform: translate3d(-36%, 0, 0);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(36%, 0, 0);
+  }
+}
+
 /* ========================================================================== */
 /* Rail — the collections                                                     */
 /* ========================================================================== */
@@ -116,7 +165,7 @@
  */
 @media (max-width: 1023px) {
   .rail {
-    --card-w: min(64vw, 300px);
+    --card-w: min(72vw, 320px);
   }
 
   .rail .frame,
@@ -134,13 +183,121 @@
   .rail .scroller {
     margin-inline: calc(-1 * var(--gutter));
     padding-inline: calc((100vw - var(--card-w)) / 2);
-    /* Room for the cards' arrival and focus scale without clipping them. */
-    padding-block: 10px;
+    /* Room for the corners that close on the card in the middle: a scrolling
+       box clips on both axes, whatever its overflow says about the other. */
+    padding-block: 14px;
   }
 
   .rail .item {
     width: var(--card-w);
     scroll-snap-align: center;
+  }
+
+  /*
+   * Coverflow.
+   *
+   * The turn, the scale and the tuck of each card are one inline transform,
+   * written by the component from the scroll position; `perspective()` is part
+   * of that transform because a scrolling box flattens any 3D context set up
+   * outside it. All that is decided here is what turns about what.
+   */
+  .rail .item > a {
+    transform-origin: 50% 50%;
+  }
+
+  /*
+   * A card off the middle is darkened by a veil rather than faded: faded, the
+   * backdrop's chrome showed through the photograph. `--away` is 0 for the
+   * card in the middle and 1 for one a whole place off (written per frame).
+   */
+  .rail .item > a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    background: #040404;
+    opacity: calc(var(--away, 0) * 0.64);
+  }
+
+  .rail[data-live] .item > a::after {
+    will-change: opacity;
+  }
+
+  /*
+   * The photograph's wrapper is moved inside the card for the parallax, and
+   * holds a layer for it while the rail is near the screen. The image's own
+   * hover zoom has no business on a touch screen and its transition would lag
+   * behind nothing useful.
+   */
+  .rail[data-live] .item picture {
+    will-change: transform;
+  }
+
+  /*
+   * Arrival in the middle: four corners close on the card that has come to
+   * rest there. They are drawn on the slot, not the card — the card is clipped
+   * to its notched outline and would cut them off — which is exact, because a
+   * card at rest sits in its slot untransformed.
+   */
+  .rail .item::before {
+    --corner: 15px;
+    --corner-ink: rgba(255, 255, 255, 0.92);
+
+    content: "";
+    position: absolute;
+    inset: -7px;
+    z-index: 1;
+    pointer-events: none;
+    background:
+      linear-gradient(var(--corner-ink), var(--corner-ink)) 0 0 / var(--corner) 1px,
+      linear-gradient(var(--corner-ink), var(--corner-ink)) 0 0 / 1px var(--corner),
+      linear-gradient(var(--corner-ink), var(--corner-ink)) 100% 0 / var(--corner) 1px,
+      linear-gradient(var(--corner-ink), var(--corner-ink)) 100% 0 / 1px var(--corner),
+      linear-gradient(var(--ember), var(--ember)) 0 100% / var(--corner) 1px,
+      linear-gradient(var(--ember), var(--ember)) 0 100% / 1px var(--corner),
+      linear-gradient(var(--ember), var(--ember)) 100% 100% / var(--corner) 1px,
+      linear-gradient(var(--ember), var(--ember)) 100% 100% / 1px var(--corner);
+    background-repeat: no-repeat;
+    opacity: 0;
+    transform: scale(1.07);
+    /* Leaving is quick: the card is already moving away under them. */
+    transition:
+      opacity 140ms linear,
+      transform 140ms linear;
+  }
+
+  .rail .item[data-active]::before {
+    opacity: 1;
+    transform: scale(1);
+    transition:
+      opacity 260ms var(--ease-out),
+      transform 620ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  /* …and a bar of light crosses the photograph once. */
+  .rail .item [data-sheen] {
+    background: linear-gradient(
+      108deg,
+      transparent 43%,
+      rgba(255, 255, 255, 0.4) 49.5%,
+      rgba(226, 196, 255, 0.22) 52.5%,
+      transparent 59%
+    );
+  }
+
+  .rail .item[data-active] [data-sheen] {
+    animation: gallery-light 1000ms var(--ease-out) 90ms backwards;
+  }
+}
+
+@media (max-width: 1023px) and (prefers-reduced-motion: reduce) {
+  .rail .item::before {
+    display: none;
+  }
+
+  .rail .item[data-active] [data-sheen] {
+    animation: none;
   }
 }
 
@@ -183,37 +340,75 @@
   display: flex;
   align-items: center;
   gap: var(--space-sm);
-  margin-top: var(--space-sm);
+  /* The scrubber is a finger tall around a one-pixel line: the row gives back
+     what that adds, so the line sits where it always did. */
+  margin-block: calc(var(--space-sm) - 16px) -12px;
 }
 
 @media (min-width: 1024px) {
   .controls {
-    margin-top: var(--space-xs);
+    margin-block: var(--space-xs) 0;
     padding-inline: 4px;
   }
 }
 
-/* A hairline with a bright segment for what is in view — position and
-   proportion at a glance, like a scrollbar that belongs to the design. */
+/*
+ * The scrubber: a hairline, a mark on it for every card, and a bright segment
+ * for what is in view — position and proportion at a glance, and a handle on
+ * the whole gallery. The line is one pixel; the element is as tall as a finger
+ * needs, so the line can be caught without aiming.
+ */
 .track {
   position: relative;
   flex: 1 1 auto;
+  height: 44px;
+  cursor: pointer;
+  /* Sideways belongs to the scrubber; up and down is still the page's. */
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.track::before {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto;
   height: 1px;
   background: var(--color-line);
-  overflow: visible;
+}
+
+.track:focus-visible {
+  outline: 1px solid var(--color-line-strong);
+  outline-offset: 2px;
+}
+
+.ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Placed by the component, each where its card sits along the rail. */
+.ticks i {
+  position: absolute;
+  top: calc(50% - 3px);
+  width: 1px;
+  height: 7px;
+  background: var(--color-line-strong);
+  opacity: 0.55;
 }
 
 /* Full track width, sized and placed by transform: moving `left` and `width`
    cost a layout on every scroll frame. */
 .thumb {
   position: absolute;
-  top: -1px;
+  top: calc(50% - 1px);
   left: 0;
   width: 100%;
   height: 3px;
   transform-origin: 0 50%;
   transform: scaleX(0.3);
   will-change: transform;
+  pointer-events: none;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0.55), #fff, rgba(255, 255, 255, 0.55));
   box-shadow: 0 0 10px var(--ember-glow);
 }
@@ -225,6 +420,12 @@
   gap: 0.4em;
   font-size: 1.05rem;
   color: var(--color-text);
+  /* The figure rolls up into place when it changes; this is its window. */
+  overflow: hidden;
+}
+
+.count > span:first-child {
+  display: inline-block;
 }
 
 .countTotal {

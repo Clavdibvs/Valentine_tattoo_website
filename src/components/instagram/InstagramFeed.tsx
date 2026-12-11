@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { dropTransform, FORGE, frameClose, prime, stage } from "@/components/animation/motion-kit";
+import { warmLatticeNear } from "@/components/chrome3d/lattice";
 import { ChromeFrame } from "@/components/ui/ChromeFrame";
 import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/Icons";
 import { instagramContent } from "@/content/site-content";
@@ -21,6 +22,28 @@ gsap.registerPlugin(useGSAP, ScrollTrigger);
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
+/*
+ * The phone rail's coverflow, in the terms the frame writes it in. `offset` is
+ * a card's distance from the middle of the rail in cards, signed.
+ */
+/** How far a card one place off-centre has turned away, in degrees. */
+const FLOW_TURN = 24;
+/** How much smaller it is. How much darker is the stylesheet's (`--away`). */
+const FLOW_SHRINK = 0.12;
+/**
+ * How far it is drawn back toward the middle, as a share of a card's width.
+ * Turned and shrunk it is a fifth narrower than its slot, which would leave a
+ * sliver of it at the screen's edge; pulled in, a proper slice shows — the cue
+ * that there is something to swipe to.
+ */
+const FLOW_TUCK = 0.11;
+/** The photograph's travel inside its card, per card of scroll, and the
+    enlargement that gives it that much room to move in. */
+const FLOW_PARALLAX = 0.04;
+const FLOW_OVERSCAN = 1.08;
+/** A card counts as arrived within this many pixels of the middle. */
+const LOCK_WITHIN = 4;
+
 /** The shared view-transition name the tile and the enlarged photo trade. */
 const MORPH = "vt-media";
 
@@ -28,6 +51,19 @@ const MORPH = "vt-media";
 function tileImage(list: HTMLElement | null, index: number): HTMLImageElement | null {
   const tile = list?.querySelectorAll<HTMLElement>("[data-media-card]")[index];
   return tile?.querySelector<HTMLImageElement>("img") ?? null;
+}
+
+/** Laid out, and at least partly inside the viewport. */
+function onScreen(el: HTMLElement): boolean {
+  const box = el.getBoundingClientRect();
+  return (
+    box.width > 0 &&
+    box.height > 0 &&
+    box.bottom > 0 &&
+    box.right > 0 &&
+    box.top < window.innerHeight &&
+    box.left < window.innerWidth
+  );
 }
 
 /** View Transitions available, and motion welcome. */
@@ -55,11 +91,15 @@ function canMorph(): boolean {
  * ## `rail` — the collections
  *
  * Stories are 9:16, and a phone is where they are native, so there they run as
- * a horizontal swipe with the current card centred and in focus, its
- * neighbours smaller and dimmed on either side. On a wide screen the rail sits
- * in its chrome frame, can be thrown with the mouse, and the cards lean with
- * the speed of the scroll. Either way they arrive dealt in from the right,
- * like a hand of cards.
+ * a horizontal swipe — the browser's own, with its own momentum — dressed as a
+ * coverflow: the current card faces the visitor at full size, its neighbours
+ * turned away on either side, smaller and dimmer, and each photograph drifts
+ * inside its card against the direction of travel, like something seen
+ * through a window. When a card comes to rest in the middle its corners close
+ * on it and a light crosses it. On a wide screen the rail sits in its chrome
+ * frame, can be thrown with the mouse, and the cards lean with the speed of
+ * the scroll. Either way they arrive dealt in from the right, like a hand of
+ * cards, and the scrubber underneath is a real control: it can be dragged.
  *
  * Both compositions are a single list in the DOM, so there are no duplicate
  * image requests and no hydration mismatches between breakpoints. Scrolling
@@ -83,6 +123,7 @@ export function InstagramFeed({
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLUListElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLSpanElement>(null);
   const counterRef = useRef<HTMLSpanElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -103,6 +144,16 @@ export function InstagramFeed({
   useEffect(() => {
     openIndexRef.current = openIndex;
   }, [openIndex]);
+
+  /*
+   * On a phone the lightbox opens onto the chrome lattice, and it opens in a
+   * third of a second: the lattice is made ready when the gallery comes near,
+   * so that it is there from the first frame.
+   */
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    return wrap ? warmLatticeNear(wrap) : undefined;
+  }, []);
 
   /*
    * Opening and closing morph between the tile and the enlarged photograph.
@@ -140,9 +191,10 @@ export function InstagramFeed({
     const index = openIndexRef.current;
     const shown = document.querySelector<HTMLElement>("[data-lightbox-image]");
     const tile = index === null ? null : tileImage(scrollerRef.current, index);
-    // A tile that is not laid out (hidden past the phone grid) has no box to
-    // land in; it closes plainly.
-    if (!tile || !shown || !tile.getClientRects().length || !canMorph()) {
+    // A tile that is not laid out (hidden past the phone grid) or not on
+    // screen has no box worth landing in; it closes plainly. Flown there
+    // regardless, the photograph shot off the edge of the screen.
+    if (!tile || !shown || !onScreen(tile) || !canMorph()) {
       setOpenIndex(null);
       return;
     }
@@ -155,6 +207,41 @@ export function InstagramFeed({
     void transition.finished.finally(() => {
       tile.style.removeProperty("view-transition-name");
     });
+  }, []);
+
+  /*
+   * The rail keeps up with the lightbox.
+   *
+   * Stepping through the enlarged photographs moves the rail underneath to the
+   * same card — unseen, behind the backdrop — so that closing lands the
+   * photograph on a card that is on screen, and the visitor is left where they
+   * got to rather than where they started.
+   */
+  const stepLightbox = useCallback(
+    (index: number) => {
+      setOpenIndex(index);
+      const scroller = scrollerRef.current;
+      const item = scroller?.children[index] as HTMLElement | undefined;
+      if (!isRail || !scroller || !item) return;
+
+      const frame = scroller.getBoundingClientRect();
+      const box = item.getBoundingClientRect();
+      const start = box.left - frame.left + scroller.scrollLeft;
+      if (window.matchMedia("(max-width: 1023px)").matches) {
+        // Phone: one card at a time, centred.
+        scroller.scrollTo({ left: start + box.width / 2 - scroller.clientWidth / 2, behavior: "instant" });
+      } else if (box.left < frame.left || box.right > frame.right) {
+        // Wide: only when it has left the frame, and then to its leading edge.
+        scroller.scrollTo({ left: start, behavior: "instant" });
+      }
+    },
+    [isRail],
+  );
+
+  /** What a tile is showing right now, to stand in for the larger file. */
+  const tileSource = useCallback((index: number) => {
+    const image = tileImage(scrollerRef.current, index);
+    return image && image.complete && image.naturalWidth > 0 ? image.currentSrc : undefined;
   }, []);
 
   /*
@@ -322,6 +409,10 @@ export function InstagramFeed({
                     card.parentElement?.style.removeProperty("overflow");
                   },
                 },
+                // The wall is up: a light runs across it, tile by tile, and
+                // from here the tiles answer a press (see the stylesheet —
+                // neither may start while these transforms are being written).
+                onComplete: () => wrap.setAttribute("data-arrived", ""),
               },
             );
             gsap.to(
@@ -420,6 +511,10 @@ export function InstagramFeed({
       /* moves them without repainting their photographs.                     */
       /* ---------------------------------------------------------------------- */
       const lean = { deg: 0 };
+      // The photograph's own wrapper: the parallax moves that, and leaves the
+      // image itself to the arrival and to the hover zoom.
+      const pictures = items.map((item) => item.querySelector<HTMLElement>("picture"));
+      const ticks = Array.from(trackRef.current?.querySelectorAll<HTMLElement>("i") ?? []);
       let centers: number[] = [];
       let cardWidth = 1;
       let step = 1;
@@ -434,6 +529,9 @@ export function InstagramFeed({
       let total = 1;
       const written: string[] = [];
       let raf = 0;
+      let shownCount = 0;
+      /** The card at rest in the middle of a phone's rail, or -1. */
+      let active = -1;
 
       const measure = () => {
         const box = scroller.getBoundingClientRect();
@@ -447,7 +545,14 @@ export function InstagramFeed({
         });
         cardWidth = items[0]?.offsetWidth || 1;
         step = cardWidth + gap;
-        trackWidth = thumbRef.current?.parentElement?.clientWidth ?? 0;
+        trackWidth = trackRef.current?.clientWidth ?? 0;
+      };
+
+      const setActive = (index: number) => {
+        if (index === active) return;
+        items[active]?.removeAttribute("data-active");
+        active = index;
+        items[index]?.setAttribute("data-active", "");
       };
 
       const frame = () => {
@@ -460,45 +565,120 @@ export function InstagramFeed({
           thumb.style.transform = `translate3d(${((left / total) * trackWidth).toFixed(1)}px, 0, 0) scaleX(${Math.min(1, view / total).toFixed(4)})`;
         }
 
+        const phone = narrow.matches;
+        const flow = phone && !reduce;
         const middle = left + view / 2;
         let nearest = 0;
         let nearestDistance = Infinity;
         cards.forEach((card, index) => {
           if (!card) return;
-          const distance = Math.abs((centers[index] ?? 0) - middle);
+          const fromMiddle = (centers[index] ?? 0) - middle;
+          const distance = Math.abs(fromMiddle);
           if (distance < nearestDistance) {
             nearestDistance = distance;
             nearest = index;
           }
-          // The card nearest the middle is in focus; its neighbours fall off.
-          const focus = narrow.matches ? Math.max(0, 1 - distance / (cardWidth * 1.05)) : 1;
-          const next = `scale(${(0.86 + 0.14 * focus).toFixed(3)}) skewX(${lean.deg.toFixed(2)}deg)|${(0.42 + 0.58 * focus).toFixed(3)}`;
+
+          let next: string;
+          if (flow) {
+            // Past a card and a half everything is the same card seen edge-on,
+            // so most of a long rail is written once and never again.
+            const offset = gsap.utils.clamp(-1.5, 1.5, fromMiddle / step);
+            const away = Math.min(1, Math.abs(offset));
+            const side = Math.sign(offset);
+            /*
+             * A card off the middle is darkened, not faded. Faded, the page's
+             * chrome backdrop showed straight through the photograph — bright
+             * lines across someone's drawing. `--away` drives a dark veil over
+             * the card instead (see the stylesheet), and the card stays solid.
+             */
+            next =
+              `perspective(900px) translate3d(${(-side * away * FLOW_TUCK * cardWidth).toFixed(1)}px, 0, 0) ` +
+              `rotateY(${(side * away * FLOW_TURN).toFixed(2)}deg) scale(${(1 - FLOW_SHRINK * away).toFixed(3)})` +
+              `|1|translate3d(${(-offset * FLOW_PARALLAX * cardWidth).toFixed(1)}px, 0, 0) scale(${FLOW_OVERSCAN})` +
+              `|${away.toFixed(3)}`;
+          } else {
+            // The card nearest the middle is in focus; its neighbours fall off.
+            const focus = phone ? Math.max(0, 1 - distance / (cardWidth * 1.05)) : 1;
+            next = `scale(${(0.86 + 0.14 * focus).toFixed(3)}) skewX(${lean.deg.toFixed(2)}deg)|${(0.42 + 0.58 * focus).toFixed(3)}||0`;
+          }
           if (written[index] === next) return;
           written[index] = next;
-          const [transform, opacity] = next.split("|");
+          const [transform, opacity, drift, away] = next.split("|");
           card.style.transform = transform;
           card.style.opacity = opacity;
+          card.style.setProperty("--away", away);
+          const picture = pictures[index];
+          if (picture) picture.style.transform = drift;
         });
 
-        const counter = counterRef.current;
-        if (counter) {
-          // Phone: the card in the middle. Wide screen: how many have been
-          // brought fully into view so far — N cards fit when N·step − gap is
-          // inside the scrolled edge; the extra pixel absorbs fluid widths.
-          const value = narrow.matches
-            ? nearest + 1
-            : Math.min(items.length, Math.max(1, Math.floor((left + view + gap + 1) / step)));
-          const text = pad(value);
-          if (counter.textContent !== text) counter.textContent = text;
+        // A card that has been moved off the middle is no longer the one at rest.
+        if (active >= 0 && Math.abs((centers[active] ?? 0) - middle) > LOCK_WITHIN * 2) setActive(-1);
+
+        // Phone: the card in the middle. Wide screen: how many have been
+        // brought fully into view so far — N cards fit when N·step − gap is
+        // inside the scrolled edge; the extra pixel absorbs fluid widths.
+        const value = phone
+          ? nearest + 1
+          : Math.min(items.length, Math.max(1, Math.floor((left + view + gap + 1) / step)));
+        if (value !== shownCount) {
+          const counter = counterRef.current;
+          if (counter) {
+            counter.textContent = pad(value);
+            // The new figure rolls up into place — not on the first write.
+            if (shownCount !== 0 && !reduce) {
+              counter.animate(
+                [
+                  { transform: "translate3d(0, 55%, 0)", opacity: 0 },
+                  { transform: "translate3d(0, 0, 0)", opacity: 1 },
+                ],
+                { duration: 320, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+              );
+            }
+          }
+          const track = trackRef.current;
+          if (track) {
+            track.setAttribute("aria-valuenow", String(value));
+            track.setAttribute("aria-valuetext", `${pad(value)} / ${pad(items.length)}`);
+          }
+          shownCount = value;
         }
       };
       const request = () => {
         if (!raf) raf = requestAnimationFrame(frame);
       };
+
+      /*
+       * Arrival in the middle. Once the rail has stopped with a card centred,
+       * that card is marked, and the stylesheet does the rest: its corners
+       * close on it and a light crosses the photograph. Only on a phone, where
+       * there is one card in the middle to speak of.
+       */
+      let rest = 0;
+      const lock = () => {
+        if (!narrow.matches || reduce) return setActive(-1);
+        const middle = left + view / 2;
+        let nearest = -1;
+        let nearestDistance = LOCK_WITHIN;
+        centers.forEach((center, index) => {
+          const distance = Math.abs(center - middle);
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearest = index;
+          }
+        });
+        setActive(nearest);
+      };
+
       const remeasure = () => {
         measure();
+        // One mark on the scrubber per card, where that card sits in the rail.
+        ticks.forEach((tick, index) => {
+          tick.style.left = `${(((centers[index] ?? 0) / total) * 100).toFixed(3)}%`;
+        });
         written.length = 0;
         request();
+        lock();
       };
 
       const leanTo = gsap.quickTo(lean, "deg", { duration: 0.55, ease: "power3", onUpdate: request });
@@ -509,7 +689,10 @@ export function InstagramFeed({
       const onScroll = () => {
         left = scroller.scrollLeft;
         request();
-        if (reduce) return;
+        // No `scrollend` everywhere yet: a pause in the scroll events stands in.
+        window.clearTimeout(rest);
+        rest = window.setTimeout(lock, 140);
+        if (reduce || narrow.matches) return;
         // Lean with the speed of the scroll, and straighten when it stops.
         const now = performance.now();
         const velocity = (left - lastLeft) / Math.max(16, now - lastTime);
@@ -518,6 +701,11 @@ export function InstagramFeed({
         leanTo(gsap.utils.clamp(-7, 7, -velocity * 6));
         window.clearTimeout(release);
         release = window.setTimeout(() => leanTo(0), 90);
+      };
+      const onScrollEnd = () => {
+        window.clearTimeout(rest);
+        left = scroller.scrollLeft;
+        lock();
       };
 
       // Layers only while the rail is near the screen: a dozen cards each in
@@ -533,6 +721,7 @@ export function InstagramFeed({
 
       remeasure();
       scroller.addEventListener("scroll", onScroll, { passive: true });
+      scroller.addEventListener("scrollend", onScrollEnd);
       const observer = new ResizeObserver(remeasure);
       observer.observe(scroller);
       narrow.addEventListener("change", remeasure);
@@ -540,10 +729,13 @@ export function InstagramFeed({
       return () => {
         cancelAnimationFrame(raf);
         window.clearTimeout(release);
+        window.clearTimeout(rest);
         scroller.removeEventListener("scroll", onScroll);
+        scroller.removeEventListener("scrollend", onScrollEnd);
         observer.disconnect();
         live.disconnect();
         narrow.removeEventListener("change", remeasure);
+        setActive(-1);
       };
     },
     { scope: wrapRef, dependencies: [isRail, media.length] },
@@ -568,17 +760,76 @@ export function InstagramFeed({
   }, []);
 
   const onKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLUListElement>) => {
+    (event: React.KeyboardEvent<HTMLElement>) => {
       if (event.key === "ArrowRight") {
         event.preventDefault();
         scrollByCards(1);
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
         scrollByCards(-1);
+      } else if (event.key === "Home" || event.key === "End") {
+        const el = scrollerRef.current;
+        if (!el) return;
+        event.preventDefault();
+        el.scrollTo({ left: event.key === "Home" ? 0 : el.scrollWidth, behavior: "smooth" });
       }
     },
     [scrollByCards],
   );
+
+  /* ---------------------------------------------------------------------- */
+  /* The scrubber is a control                                               */
+  /*                                                                         */
+  /* It was a picture of a scrollbar. It now is one: press anywhere on it    */
+  /* and the rail goes there, drag and the rail follows the finger across    */
+  /* the whole gallery, let go and it comes to rest on the nearest card.     */
+  /* Snapping is off for as long as it is held — the rail would otherwise    */
+  /* fight every position between two cards — and back on once it has        */
+  /* settled on one, where there is nothing left for snapping to correct.    */
+  /* ---------------------------------------------------------------------- */
+  const scrub = useRef({ active: false });
+
+  const scrubTo = (clientX: number) => {
+    const el = scrollerRef.current;
+    const track = trackRef.current;
+    if (!el || !track) return;
+    const box = track.getBoundingClientRect();
+    const at = gsap.utils.clamp(0, 1, (clientX - box.left) / Math.max(1, box.width));
+    // The scrubber is a map of the whole rail: bring that point of it to the middle.
+    el.scrollLeft = at * el.scrollWidth - el.clientWidth / 2;
+  };
+
+  const onScrubDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    const el = scrollerRef.current;
+    if (!el || event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    gsap.killTweensOf(el, "scrollLeft");
+    el.style.scrollSnapType = "none";
+    scrub.current.active = true;
+    scrubTo(event.clientX);
+  };
+
+  const onScrubMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (scrub.current.active) scrubTo(event.clientX);
+  };
+
+  const onScrubEnd = () => {
+    const el = scrollerRef.current;
+    if (!scrub.current.active || !el) return;
+    scrub.current.active = false;
+    const step = stepOf(el);
+    const max = el.scrollWidth - el.clientWidth;
+    const target = gsap.utils.clamp(0, max, Math.round(el.scrollLeft / step) * step);
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    gsap.to(el, {
+      scrollLeft: target,
+      duration: reduce ? 0 : 0.45,
+      ease: "power3.out",
+      onComplete: () => {
+        el.style.scrollSnapType = "";
+      },
+    });
+  };
 
   /* ---------------------------------------------------------------------- */
   /* Pointer drag with a throw — desktop only; touch keeps native scrolling  */
@@ -647,7 +898,7 @@ export function InstagramFeed({
   };
 
   const sizes = isRail
-    ? "(max-width: 639px) 64vw, (max-width: 1023px) 34vw, 250px"
+    ? "(max-width: 639px) 78vw, (max-width: 1023px) 37vw, 250px"
     : "(max-width: 719px) 31vw, (max-width: 1023px) 19vw, 230px";
 
   return (
@@ -682,6 +933,7 @@ export function InstagramFeed({
             <li
               key={item.id}
               className={styles.item}
+              style={{ "--i": index } as React.CSSProperties}
               data-stagger=""
               data-beyond-grid={index >= instagramFeed.mobileGridCount ? "" : undefined}
               data-beyond-wide={index >= wideCount ? "" : undefined}
@@ -700,9 +952,32 @@ export function InstagramFeed({
 
       {isRail ? (
         <div className={styles.controls}>
-          <span className={styles.track} aria-hidden="true">
+          <div
+            ref={trackRef}
+            className={styles.track}
+            role="slider"
+            tabIndex={0}
+            aria-label={label}
+            aria-orientation="horizontal"
+            aria-valuemin={1}
+            aria-valuemax={media.length}
+            // Kept current by the rail itself as it scrolls (see `frame`).
+            aria-valuenow={1}
+            aria-valuetext={`${pad(1)} / ${pad(media.length)}`}
+            onKeyDown={onKeyDown}
+            onPointerDown={onScrubDown}
+            onPointerMove={onScrubMove}
+            onPointerUp={onScrubEnd}
+            onPointerCancel={onScrubEnd}
+            data-cursor="drag"
+          >
+            <span className={styles.ticks} aria-hidden="true">
+              {media.map((item) => (
+                <i key={item.id} />
+              ))}
+            </span>
             <span ref={thumbRef} className={styles.thumb} />
-          </span>
+          </div>
 
           <span className={styles.count} aria-hidden="true">
             <span ref={counterRef} className="u-index">
@@ -737,9 +1012,11 @@ export function InstagramFeed({
       <MediaLightbox
         items={media}
         index={openIndex}
-        onIndexChange={setOpenIndex}
+        onIndexChange={stepLightbox}
         onClose={closeLightbox}
         morphed={morphed}
+        shape={shape}
+        placeholderFor={tileSource}
       />
     </div>
   );
