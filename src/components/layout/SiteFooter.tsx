@@ -1,14 +1,17 @@
+import Link from "next/link";
+
 import { LogoMark } from "@/components/ornaments/BrandMark";
 import { SigilDiamond } from "@/components/ornaments/SigilStar";
 import { InstagramIcon } from "@/components/ui/Icons";
 import { bookingContent, heroContent, siteChromeContent } from "@/content/site-content";
 import { artist, instagramProfile } from "@/config/site-config";
+import { legalPages } from "@/content/legal";
 
 import styles from "./SiteFooter.module.css";
 
 /**
- * The foot of the page: the mark, the name, where she works, and the legal
- * line.
+ * The foot of the page: the mark, the name, where she works, the legal line
+ * and the legal notices.
  *
  * It used to be the legal line alone, which let a page this dark and this
  * long simply stop. It is still not a navigation footer — the FAQ above it
@@ -84,6 +87,18 @@ export function SiteFooter() {
           <span aria-hidden="true" className={styles.legalDot} />
           <span>{bookingContent.legal.privacy}</span>
         </p>
+
+        <nav aria-label="Informative legali" className="text-pool" data-reveal="">
+          <ul className={styles.notices}>
+            {legalPages.map((page) => (
+              <li key={page.path}>
+                <Link prefetch={false} href={page.path} className={styles.notice}>
+                  {page.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </div>
     </footer>
   );

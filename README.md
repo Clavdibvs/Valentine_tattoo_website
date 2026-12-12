@@ -21,7 +21,8 @@ Motion · Zod.
 9. [Asset reali mancanti](#asset-reali-mancanti)
 10. [Accessibilità e motion](#accessibilità-e-motion)
 11. [Dati strutturati e URL canonici](#dati-strutturati-e-url-canonici)
-12. [Deploy](#deploy)
+12. [Informative legali](#informative-legali)
+13. [Deploy](#deploy)
 
 ---
 
@@ -113,6 +114,7 @@ src/
     page.tsx                    assembla le 4 sezioni
     globals.css                 design system chrome (token, frame, tipografia)
     actions/consultation.ts     server action del modulo
+    (legal)/                    Privacy Policy e Cookie Policy (gruppo di route: non entra negli URL)
   components/
     layout/                     SiteHeader, MobileMenu
     sections/                   Hero, About, Instagram, Booking
@@ -123,6 +125,7 @@ src/
     animation/                  ScrollAnimations (GSAP), motion-kit, CursorFollower, ScrollMeter, IntroOverlay
   config/site-config.ts         identità, contatti, navigazione, integrazioni
   content/site-content.ts       TUTTI i testi visibili
+  content/legal/                Privacy e Cookie Policy in Markdown, testo approvato
   lib/
     instagram/                  data layer server-side + tipi + dati demo
     consultation/               schema Zod, adapter di consegna, storage
@@ -488,6 +491,41 @@ Modello delle entità — da rispettare in ogni modifica:
 Per verificare dopo una modifica: [Schema Markup Validator](https://validator.schema.org/)
 e [Rich Results Test](https://search.google.com/test/rich-results) (sugli articoli
 devono risultare validi `Articoli` e `Breadcrumb`).
+
+---
+
+## Informative legali
+
+Privacy Policy e Cookie Policy sono pagine del sito, raggiungibili dal footer di
+ogni pagina:
+
+| Pagina | URL | Testo |
+| --- | --- | --- |
+| Privacy Policy | `https://www.valentinetattoo.it/privacy-policy` | `src/content/legal/privacy-policy.md` |
+| Cookie Policy | `https://www.valentinetattoo.it/cookie-policy` | `src/content/legal/cookie-policy.md` |
+
+**Il testo sta solo nel file Markdown**, identico alla versione approvata: la
+pagina lo legge durante la build (`src/lib/legal.ts`) e lo impagina senza
+riformularlo. Per aggiornare un'informativa si sostituisce il file e si pubblica;
+la data della riga "Ultimo aggiornamento" diventa anche la data della pagina
+nella sitemap.
+
+Formattazione ammessa: un titolo `#`, sezioni `##` (numerate come `## 5. …`),
+sottotitoli `###`, paragrafi, elenchi `-`, `**grassetto**` e `[link](https://…)`.
+Qualunque altra sintassi blocca la build indicando file e riga: meglio un deploy
+fallito, che lascia online la versione precedente, di un testo legale impaginato
+diversamente da quello approvato. Gli indirizzi email diventano link `mailto:` e
+i link a `valentinetattoo.it` diventano link interni al sito.
+
+Titolo e descrizione per motori di ricerca e anteprime sono in
+`src/content/legal/index.ts`.
+
+**Prima di attivare un nuovo servizio** — un tag nel contenitore Tag Manager, il
+Meta Pixel, uno strumento di analisi, il modulo di consulenza, una newsletter —
+vanno aggiornate le informative e la descrizione in `index.ts`: oggi dichiarano
+che il contenitore GTM non contiene tag, che il Meta Pixel non è usato e che il
+modulo e la newsletter non sono attivi. Gli strumenti non necessari richiedono
+inoltre un sistema di consenso *prima* di essere attivati (Cookie Policy, punto 6).
 
 ---
 

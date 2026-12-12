@@ -1,0 +1,324 @@
+/*
+ * A legal notice (`LegalDocument.tsx`). Phone first: one column, the index
+ * folded above it. From 1024px the index stands beside the text and stays in
+ * view while it is read.
+ */
+.page {
+  position: relative;
+  z-index: 1;
+  max-width: 1240px;
+  margin-inline: auto;
+  padding: calc(var(--header-h) + 28px) 24px 64px;
+  /* The pools of shadow behind the text reach past its sides on purpose; on a
+     phone that is past the screen, which would let the page slide sideways
+     (and abort the cross-fade into it). Clipped, as the Journal clips its
+     own: `clip` is not a scroll container, so the index can still stick. */
+  overflow-x: clip;
+}
+
+.breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.45rem;
+  font-size: 0.62rem;
+  letter-spacing: 0.03em;
+  color: #a3a3a3;
+}
+
+.breadcrumb a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  transition: color 200ms;
+}
+
+.breadcrumb a:hover {
+  color: #fff;
+}
+
+.heading {
+  margin-top: 14px;
+}
+
+.title {
+  font-family: var(--font-display), serif;
+  font-size: clamp(2.35rem, 10vw, 3.3rem);
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+  --chrome-gradient: linear-gradient(165deg, #b9c0ca 0%, #f0f2f6 35%, #a0a8b3 62%, #e1e5ec 82%, #b6beca 100%);
+}
+
+.updated {
+  margin-top: 18px;
+  font-size: 0.66rem;
+  line-height: 1.6;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #b4b1b8;
+  text-shadow: var(--halo);
+}
+
+.updated time {
+  color: #e6d6f3;
+}
+
+.layout {
+  margin-top: 40px;
+}
+
+/* ---------------------------------------------------------------- index */
+
+.index {
+  display: none;
+}
+
+.indexFolded {
+  border-block: 1px solid var(--color-line);
+  background: rgba(5, 5, 5, 0.84);
+}
+
+.indexFolded summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 52px;
+  padding-inline: 2px;
+  font-size: 0.68rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #d5d1d8;
+  cursor: pointer;
+  list-style: none;
+}
+
+.indexFolded summary::-webkit-details-marker {
+  display: none;
+}
+
+.plus {
+  font-size: 1.45rem;
+  font-weight: 300;
+  line-height: 1;
+  color: #c6b0d6;
+  transition: transform 220ms;
+}
+
+.indexFolded[open] .plus {
+  transform: rotate(45deg);
+}
+
+.indexFolded ol {
+  padding-bottom: 10px;
+}
+
+.index a,
+.indexFolded a {
+  display: flex;
+  align-items: baseline;
+  gap: 0.7rem;
+  min-height: 44px;
+  padding-block: 10px;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: #c6c6c6;
+  transition: color 200ms;
+}
+
+.index a:hover,
+.indexFolded a:hover {
+  color: #fff;
+}
+
+.number {
+  flex: 0 0 auto;
+  font-family: var(--font-display), serif;
+  color: var(--ember);
+}
+
+/* ----------------------------------------------------------------- text */
+
+.body {
+  font-size: 1.0625rem;
+  line-height: 1.8;
+  color: #d5d1d8;
+}
+
+.section {
+  padding-top: 52px;
+}
+
+.section h2 {
+  padding-top: 22px;
+  border-top: 1px solid var(--color-line);
+  font-family: var(--font-display), serif;
+  font-size: clamp(1.6rem, 6.6vw, 2rem);
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: #f2f0f4;
+  text-shadow: var(--halo);
+  text-wrap: balance;
+}
+
+.section h3 {
+  margin-top: 34px;
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #d1c0de;
+}
+
+.section p,
+.section ul {
+  margin-top: 16px;
+}
+
+.section h2 + p,
+.section h2 + ul {
+  margin-top: 22px;
+}
+
+.section h3 + p,
+.section h3 + ul {
+  margin-top: 10px;
+}
+
+.section ul {
+  padding-left: 1.2em;
+  list-style: disc;
+}
+
+.section li + li {
+  margin-top: 8px;
+}
+
+.body strong {
+  font-weight: 500;
+  color: #f4f2f6;
+}
+
+.body a {
+  color: #e6d6f3;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: rgba(220, 188, 255, 0.5);
+  text-underline-offset: 4px;
+  overflow-wrap: anywhere;
+  transition:
+    color 200ms,
+    text-decoration-color 200ms;
+}
+
+.body a:hover {
+  color: var(--ember);
+  text-decoration-color: currentColor;
+}
+
+/* The arrow after a link that leaves the site. */
+.away {
+  display: inline-block;
+  margin-left: 0.2em;
+  font-size: 0.85em;
+}
+
+/* --------------------------------------------------------- wide screens */
+
+@media (min-width: 1024px) {
+  .page {
+    padding: calc(var(--header-h) + 56px) var(--gutter) 110px;
+  }
+
+  .heading {
+    max-width: 920px;
+    margin-top: 22px;
+  }
+
+  .title {
+    font-size: clamp(3.6rem, 5.2vw, 5.4rem);
+  }
+
+  .updated {
+    margin-top: 24px;
+    font-size: 0.72rem;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(210px, 270px) minmax(0, 1fr);
+    gap: clamp(48px, 6vw, 110px);
+    align-items: start;
+    margin-top: 72px;
+  }
+
+  .indexFolded {
+    display: none;
+  }
+
+  .index {
+    display: block;
+    position: sticky;
+    top: calc(var(--header-h) + 36px);
+    max-height: calc(100svh - var(--header-h) - 72px);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #6d5c75 transparent;
+  }
+
+  .indexLabel {
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--color-line);
+    font-size: 0.62rem;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: #aaa;
+  }
+
+  .index a {
+    min-height: 0;
+    padding-block: 9px;
+    border-bottom: 1px solid var(--color-line-soft);
+    font-size: 0.8rem;
+    color: #a9a9a9;
+  }
+
+  .body {
+    max-width: 72ch;
+  }
+
+  .section {
+    padding-top: 64px;
+  }
+
+  .section:first-child {
+    padding-top: 0;
+  }
+
+  .section h2 {
+    padding-top: 26px;
+    font-size: clamp(1.9rem, 2.3vw, 2.5rem);
+  }
+}
+
+/* On a phone the folded index above already draws a rule: the first section
+   does not need its own just under it. */
+@media (max-width: 1023px) {
+  .section:first-child {
+    padding-top: 40px;
+  }
+
+  .section:first-child h2 {
+    padding-top: 0;
+    border-top: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plus {
+    transition: none;
+  }
+}

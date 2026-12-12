@@ -9,8 +9,12 @@ import { EditorialButton } from "./EditorialButton";
 import { ArrowRightIcon } from "@/components/ui/Icons";
 import styles from "./EditorialShell.module.css";
 
-/** Dedicated route shell: home anchors always resolve back to the home page. */
-export function EditorialShell({ children }: { children: ReactNode }) {
+/**
+ * Dedicated route shell: home anchors always resolve back to the home page.
+ * Used by the Journal, which marks its own menu entry (`current`), and by the
+ * legal notices, which have none.
+ */
+export function EditorialShell({ children, current }: { children: ReactNode; current?: "journal" }) {
   return (
     <>
       <ChromeDefs />
@@ -25,7 +29,7 @@ export function EditorialShell({ children }: { children: ReactNode }) {
         </Link>
         <nav aria-label="Navigazione principale" className={styles.nav}>
           <Link prefetch={false} href="/#creazioni">Portfolio</Link>
-          <Link prefetch={false} href="/journal" aria-current="true">Journal <span aria-hidden="true">↗</span></Link>
+          <Link prefetch={false} href="/journal" aria-current={current === "journal" ? "true" : undefined}>Journal <span aria-hidden="true">↗</span></Link>
           <Link prefetch={false} href="/#about">Valentina</Link>
         </nav>
         <EditorialButton href="/#booking" variant="solid" size="sm" tracked trailing={<ArrowRightIcon size={14} />} className={styles.booking}>

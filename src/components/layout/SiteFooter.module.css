@@ -170,6 +170,52 @@
   line-height: 1.7;
 }
 
+/* The notices, close under the legal line they belong to. On a phone the
+   bottom plate's arch rises around them, so they carry the site's pool of
+   shadow (`text-pool`, set in the markup) to keep its strokes off the words. */
+.legal + nav {
+  margin-top: calc(var(--space-md) * -0.6);
+}
+
+.notices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 1rem;
+  margin: 0;
+}
+
+.notices li {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.notices li + li::before {
+  content: "";
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--color-text-dim);
+  opacity: 0.6;
+}
+
+.notice {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: var(--fs-micro);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  transition: color var(--dur-mid) var(--ease-out);
+}
+
+.notice:hover {
+  color: #fff;
+}
+
 .legalDot {
   width: 3px;
   height: 3px;
